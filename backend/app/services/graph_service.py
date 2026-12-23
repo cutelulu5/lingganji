@@ -75,14 +75,21 @@ def normalize_tags(items, limit=12):
     return tags
 
 
+def _math_excerpt(match):
+    # Keep simple numeric results readable. TeX commands are not article topics.
+    value = match[1].strip().replace(r"\%", "%")
+    return value if re.fullmatch(r"[\d. +/%=-]{1,40}", value) else "〔公式〕"
+
+
 def text_only(content):
-    content = re.sub(r"!?\[([^\]]{0,300})\]\([^)]{0,1500}\)", r"\1", content or "")
+    content = re.sub(r"\$\$(.*?)(?:\$\$|\Z)", _math_excerpt, content or "", flags=re.S)
+    content = re.sub(r"!?\[([^\]]{0,300})\]\([^)]{0,1500}\)", r"\1", content)
     content = re.sub(r"https?://[^\s，。]*|[~_*>#\x60]+", "", content)
     return re.sub(r"\s+", " ", content).strip()
 
 
 def extract_topics(title, content, seed=()):
-    plain = BOILERPLATE.sub(" ", text_only(content[:12000])[:5000])
+    plain = BOILERPLATE.sub(" ", text_only(content[:12000]).replace("〔公式〕", " ")[:5000])
     title = BOILERPLATE.sub(" ", text_only(title))
     # Untitled notes and some page exports repeat the heading at the start
     # of the body. A single word there is not two independent occurrences.

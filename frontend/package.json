@@ -1,6 +1,6 @@
 {
   "name": "lingganji-mobile",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,11 +10,13 @@
   },
   "dependencies": {
     "d3-force": "3.0.0",
+    "katex": "0.19.1",
     "lucide-react": "0.517.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-markdown": "9.1.0",
-    "remark-gfm": "4.0.1"
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0"
   },
   "devDependencies": {
     "@types/d3-force": "3.0.10",

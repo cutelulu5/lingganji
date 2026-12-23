@@ -1,6 +1,9 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import {
   Archive,
   ArchiveRestore,
@@ -49,15 +52,60 @@ function formatReadingTime(minutes: number): string {
   return m > 0 ? `${h} 小时 ${m} 分钟` : `${h} 小时`;
 }
 
+function Equation({ tex, block }: { tex: string; block: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current!;
+    // Render into an isolated node. Never inject the page's HTML or allow
+    // TeX to fetch resources, create links or set arbitrary HTML attributes.
+    element.classList.remove('math-source');
+    try {
+      if (tex.length <= 4096) {
+        katex.render(tex, element, {
+          displayMode: block,
+          trust: false,
+          maxSize: 12,
+          maxExpand: 500,
+          strict: 'ignore',
+          throwOnError: true,
+        });
+        return;
+      }
+    } catch {
+      // Unsupported TeX should leave a readable source and the rest of the article intact.
+    }
+    element.classList.add('math-source');
+    element.textContent = tex;
+  }, [tex, block]);
+  return <span className={block ? 'equation block' : 'equation'} ref={ref} />;
+}
+
+type BodyProps = { content: string; images: string[]; open: (url: string) => void };
+
 const Body = memo(
-  function Body({ content, open }: { content: string; open: (url: string) => void }) {
+  function Body({ content, images, open }: BodyProps) {
     // The original Markdown reader now opens links in an external browser.
     // Neither remote images nor untrusted HTML execute inside the app origin.
     return (
       <ReactMarkdown
         skipHtml
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
         components={{
+          pre: ({ node, children }) => {
+            const child = node?.children[0];
+            const classes = child?.type === 'element' && child.properties.className;
+            return Array.isArray(classes) && classes.includes('math-display') ? (
+              <>{children}</>
+            ) : (
+              <pre>{children}</pre>
+            );
+          },
+          code: ({ className, children }) =>
+            className === 'language-math math-inline' || className === 'language-math math-display' ? (
+              <Equation tex={String(children)} block={className.endsWith('math-display')} />
+            ) : (
+              <code className={className}>{children}</code>
+            ),
           a: ({ href, children }) =>
             href && /^https?:\/\//i.test(href) ? (
               <button className="inline-link" onClick={() => open(href)}>
@@ -66,7 +114,20 @@ const Body = memo(
             ) : (
               <>{children}</>
             ),
-          img: () => null,
+          img: ({ src, alt }) => {
+            // Only locally stored JPEGs attached to this article can be rendered.
+            if (alt !== '行内公式' && alt !== '独立公式') return null;
+            const name = images.find((file) => src === 'media/' + file);
+            if (!name) return <span>〔公式图片未保存〕</span>;
+            return (
+              <img
+                className={alt === '行内公式' ? 'equation-image' : 'equation-image block'}
+                src={media(name)}
+                alt={alt}
+                loading="lazy"
+              />
+            );
+          },
           table: ({ children }) => (
             <div className="table">
               <table>{children}</table>
@@ -78,7 +139,10 @@ const Body = memo(
       </ReactMarkdown>
     );
   },
-  (before, after) => before.content === after.content && before.open === after.open
+  (before, after) =>
+    before.content === after.content &&
+    before.open === after.open &&
+    before.images.join() === after.images.join()
 );
 
 function LinkEditor({
@@ -310,6 +374,22 @@ export default function Reader({ id }: { id: string }) {
     };
   }, [id, current?.updated_at, current?.ai_status, current?.fetch_status, !!current]);
 
+  const open = useCallback(
+    async (url: string) => {
+      if (
+        config.offline &&
+        !(await ask({
+          title: '在其他应用打开链接？',
+          body: '灵感迹处于离线模式。接下来打开的浏览器或应用可能会联网。',
+          action: '打开',
+        }))
+      )
+        return;
+      api('open', { url }).catch(error);
+    },
+    [config.offline, ask, error]
+  );
+
   if (failed)
     return (
       <>
@@ -329,22 +409,15 @@ export default function Reader({ id }: { id: string }) {
       </>
     );
   const hasText = !!a.clean_content;
+  const photos = a.images.filter(
+    (name) =>
+      !a.clean_content.includes('![行内公式](media/' + name + ')') &&
+      !a.clean_content.includes('![独立公式](media/' + name + ')')
+  );
   const archived = a.status === 'archived';
   const done = a.status === 'completed';
   const pending = a.fetch_status === 'pending' || a.ai_status === 'pending';
   const close = () => show('');
-  const open = async (url: string) => {
-    if (
-      config.offline &&
-      !(await ask({
-        title: '在其他应用打开链接？',
-        body: '灵感迹处于离线模式。接下来打开的浏览器或应用可能会联网。',
-        action: '打开',
-      }))
-    )
-      return;
-    api('open', { url }).catch(error);
-  };
   const save = async (data: Partial<ArticleDetail>, tips: string) => {
     try {
       setArticle(await update(id, data));
@@ -570,9 +643,9 @@ export default function Reader({ id }: { id: string }) {
             <p>{a.reflection}</p>
           </button>
         )}
-        {!!a.images.length && (
-          <div className={'photos' + (a.images.length === 1 ? ' single' : '')}>
-            {a.images.map((name, i) => (
+        {!!photos.length && (
+          <div className={'photos' + (photos.length === 1 ? ' single' : '')}>
+            {photos.map((name, i) => (
               <button key={name} onClick={() => view(i)}>
                 <img src={media(name)} loading="lazy" alt={'已保存图片 ' + (i + 1)} />
               </button>
@@ -581,7 +654,7 @@ export default function Reader({ id }: { id: string }) {
         )}
         {hasText && (
           <div className="markdown" style={{ fontSize: scale + 'px' }}>
-            <Body content={a.clean_content} open={open} />
+            <Body content={a.clean_content} images={a.images} open={open} />
           </div>
         )}
         {!hasText && !a.url && !a.images.length && (
@@ -662,7 +735,9 @@ export default function Reader({ id }: { id: string }) {
           {a.summary ? '重新整理' : 'AI 整理'}
         </button>
       </div>
-      {photo >= 0 && <Gallery names={a.images} start={photo} close={() => view(-1)} />}
+      {photo >= 0 && photo < photos.length && (
+        <Gallery names={photos} start={photo} close={() => view(-1)} />
+      )}
       {panel === 'actions' && (
         <Sheet title="更多操作" close={close}>
           <Action

@@ -31,6 +31,7 @@ const tokens = Date.now().toString().slice(-8);
 const first = '光线与相机 ' + tokens;
 const second = '森林观察手记 ' + tokens;
 const third = '阅读的节奏 ' + tokens;
+const formulas = '公式排版 ' + tokens;
 const topic = '夜行' + tokens;
 const secret = '夜路需要留白 ' + tokens;
 const link = 'https://www.xiaohongshu.com/explore/lingganji' + tokens;
@@ -174,7 +175,49 @@ try {
   await back();
   await press('全部');
   check('Dark theme, offline model gate and archive restoration');
-  for (const name of [third, second, first]) {
+  const equation = String.raw`A = \frac{b_1 h}{2}`;
+  const longEquation = Array.from({ length: 14 }, (_, i) => 'x_{' + i + '}').join(' + ');
+  await add(
+    formulas,
+    [
+      '价格 $5 和 $8，底边 $$b_1$$，高 $$h$$。',
+      '$$\n' + equation + '\n$$',
+      '| 符号 | 含义 |\n| --- | --- |\n| $$A$$ | 面积 |',
+      '$$\n' + longEquation + '\n$$',
+      '错误公式 $$\\unknowncommand{x}$$ 后仍有文字。',
+      '行内代码 `$$code$$`',
+      '~~~js\nconst x = "$$";\n~~~',
+      '![行内公式](https://example.org/image.png)',
+      '$$\\includegraphics{https://example.org/image.png}$$',
+    ].join('\n\n'),
+    '几何'
+  );
+  await homeSearch(formulas);
+  const body = pg.locator('.reader .markdown');
+  await body.locator('.katex-display').first().waitFor();
+  await pg.evaluate(() => document.fonts.ready);
+  assert.equal(await body.locator('table .katex').count(), 1);
+  assert.equal(await body.locator('.equation.block').count(), 2);
+  assert.equal(await body.locator('.equation.block annotation').first().textContent(), equation);
+  assert.equal(await body.locator('img').count(), 0);
+  assert.equal(await body.locator('pre code').count(), 1);
+  assert.match(await body.innerText(), /价格 \$5 和 \$8/);
+  assert.match(await body.innerText(), /\$\$code\$\$/);
+  assert.match(await body.innerText(), /后仍有文字/);
+  assert.match(await body.locator('.math-source').first().textContent(), /unknowncommand/);
+  const scroll = await body
+    .locator('.equation.block')
+    .last()
+    .evaluate((el) => {
+      const reader = el.closest('.reader');
+      el.scrollLeft = el.scrollWidth;
+      return { moved: el.scrollLeft > 0, overflow: reader.scrollWidth - reader.clientWidth };
+    });
+  assert.ok(scroll.moved && scroll.overflow <= 1);
+  await back();
+  await back();
+  check('Offline in-place math, tables, wide equations, prices, code and safe fallback');
+  for (const name of [formulas, third, second, first]) {
     await homeSearch(name);
     assert.equal(await pg.locator('.reader h1').innerText(), name);
     await press('更多操作');

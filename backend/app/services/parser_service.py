@@ -6,7 +6,7 @@ from typing import Dict, Optional
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
-from markdownify import markdownify as md_convert
+from markdownify import MarkdownConverter
 
 # Match http(s) URL up to whitespace or common Chinese punctuation.
 # Used to extract the actual link from share text (抖音/头条 share blobs etc.).
@@ -419,7 +419,140 @@ class _ArticleSoup(BeautifulSoup):
         super().handle_data(data)
 
 
-def parse_document(url, html):
+def _image_src(img):
+    return img.get("data-src") or img.get("data-original") or img.get("src")
+
+
+def _image_url(base, value):
+    try:
+        return safe_url(urljoin(base, value.strip())) if _string(value) else ""
+    except ValueError:
+        return ""
+
+
+def _article_images(main, url, source, limit):
+    """Keep the pre-1.0.3 candidate order, including the lower priority decorations."""
+    images, placeholders, backgrounds = [], [], []
+
+    def add(value):
+        link = _image_url(url, value)
+        if link and link not in images:
+            images.append(link)
+        return len(images) >= limit
+
+    for img in main.find_all("img"):
+        if str(img.get("width")) in ("0", "1"):
+            continue
+        classes = img.get("class", []) if source == "wechat" else []
+        # A GIF background can be blank when saved as a still.
+        if "__bg_gif" in classes:
+            backgrounds.append(_image_src(img))
+        elif "js_img_placeholder" in classes or "wx_img_placeholder" in classes:
+            placeholders.append(_image_src(img))
+        elif source != "wechat" or img.get("data-type") != "svg":
+            if add(_image_src(img)):
+                return images
+    for value in placeholders:
+        if add(value):
+            return images
+    if not images:
+        for value in backgrounds:
+            if add(value):
+                break
+    return images
+
+
+def _equation_source(node, img):
+    for tag in (node, img):
+        if tag:
+            for attr in ("data-formula", "data-latex", "data-tex"):
+                if tex := _string(tag.get(attr)):
+                    return tex
+    annotation = node.select_one('annotation[encoding="application/x-tex"]')
+    if annotation:
+        return annotation.get_text(strip=True)
+    if node.name == "math" and node.get("alttext"):
+        return _string(node.get("alttext"))
+    if img:
+        alt = _string(img.get("alt"))
+        if alt.lower() not in ("图片", "公式", "数学公式", "image", "formula", "equation"):
+            return alt
+    return ""
+
+
+def _extract_equations(main, url):
+    """Collapse the source and all visual copies into one math node in document order."""
+    previews = set()
+    count = 0
+    for node in main.select(
+        "[data-formula], [data-formula-type], [data-latex], [data-tex], "
+        ".inline-equation, .block-equation, img.math-formula, img.ztext-math, "
+        ".katex-display, .katex, math"
+    ):
+        # An enclosing equation may already have consumed this node.
+        if not node.parent or node.find_parent(["pre", "code", "math"]):
+            continue
+        classes = node.get("class", [])
+        img = node if node.name == "img" else node.find("img")
+        tex = _equation_source(node, img)
+        block = (
+            node.get("data-formula-type") in ("block-equation", "block", "display")
+            or node.get("display") == "block"
+            or "block-equation" in classes
+            or "katex-display" in classes
+        )
+        for left, right in ((r"\[", r"\]"), (r"\(", r"\)"), ("$$", "$$"), ("$", "$")):
+            if tex.startswith(left) and tex.endswith(right) and len(tex) > len(left) + len(right):
+                block |= left in (r"\[", "$$")
+                tex = tex[len(left) : -len(right)].strip()
+                break
+        if not tex and not img:
+            continue
+        # Keep TeX out of markdownify's prose escaping (notably \, _, * and &).
+        math = main.new_tag("math", display="block" if block else "inline")
+        node.replace_with(math)
+        if tex:
+            math["alttext"] = tex
+            for preview in [node] if node.name == "img" else node.find_all("img"):
+                link = _image_url(url, _image_src(preview))
+                if link:
+                    previews.add(link)
+        else:
+            # Image-only equations share the existing image limits. Bind the
+            # slot to the actual saved JPEG only after the download succeeds.
+            math.append(img.extract())
+        if node is not img or tex:
+            node.decompose()
+        count += 1
+    return count, previews
+
+
+class _ArticleMarkdown(MarkdownConverter):
+    def convert_math(self, el, text, convert_as_inline):
+        block = el.get("display") == "block" and not convert_as_inline
+        if isinstance(el.get("preview-slot"), int):
+            slot = el["preview-slot"]
+            label = "独立公式" if block else "行内公式"
+            value = f"![{label}](formula:{slot})" if slot >= 0 else "〔公式图片未保存〕"
+            return f"\n\n{value}\n\n" if block else value
+        tex = el.get("alttext")
+        if not tex or el.find_parent(["code", "pre"]):
+            return text
+        # Double-dollar inline math keeps ordinary prices such as "$5 and $8" literal.
+        # remark-math also accepts a longer matching fence if TeX contains two dollars.
+        fence = "$" * max(2, 1 + max(map(len, re.findall(r"\$+", tex)), default=0))
+        if block:
+            return f"\n\n{fence}\n{tex}\n{fence}\n\n"
+        if el.find_parent(["th", "td"]):
+            # A bare pipe would cause GFM to split the cell before parsing its math.
+            tex = tex.replace(r"\|", r"\Vert ").replace("|", r"\vert ")
+        if tex.startswith("$") or tex.endswith("$"):
+            tex = " " + tex + " "
+        space = " " if getattr(el.previous_element, "name", None) == "math" else ""
+        return f"{space}{fence}{tex}{fence}"
+
+
+def parse_document(url, html, *, check_legacy_images=False):
     """Return content and image candidates. A verification screen is never an article."""
     svc = parser_service
     source = svc.detect_platform(url)
@@ -449,17 +582,15 @@ def parse_document(url, html):
     images, tags = [], []
     image_limit = 12 if source == "xhs" else 8
     content = ""
+    legacy_formula_images = []
 
     def add_image(value):
         if not isinstance(value, str) or not value.strip() or len(images) >= image_limit:
             return False
-        try:
-            link = safe_url(urljoin(url, value.strip()))
-            if link and link not in images:
-                images.append(link)
-            return bool(link)
-        except ValueError:
-            return False
+        link = _image_url(url, value)
+        if link and link not in images:
+            images.append(link)
+        return bool(link)
 
     if source == "xhs":
         note = _extract_xhs_state(soup, url)
@@ -527,25 +658,32 @@ def parse_document(url, html):
         ):
             tag.decompose()
         main = BeautifulSoup(svc._extract_content(soup, source, meta), "html.parser")
-        placeholders, backgrounds = [], []
+        previous = _article_images(main, url, source, image_limit) if check_legacy_images else []
+        equations, previews = _extract_equations(main, url)
+        images = _article_images(main, url, source, image_limit)
+        # WeChat often crops and re-encodes a leading figure for social sharing
+        # under a different URL. Keep the original lead rather than both copies.
+        lead = main.find("img")
+        has_lead = (
+            source == "wechat"
+            and equations
+            and lead
+            and images
+            and _image_url(url, _image_src(lead)) == images[0]
+            and not lead.find_parent("math")
+            and not lead.find_previous("math")
+            and not lead.find_previous(string=lambda s: s.strip())
+        )
+        if has_lead or _image_url(url, meta.get("image")) in previews:
+            meta.pop("image", None)
+        legacy_formula_images = [
+            link for link in previous if link in previews and link not in images
+        ]
         for img in main.find_all("img"):
-            if str(img.get("width")) not in ("0", "1"):
-                link = img.get("data-src") or img.get("data-original") or img.get("src")
-                # A GIF background can be blank when saved as a still. Prefer
-                # article figures over background graphics and section dividers.
-                classes = img.get("class", []) if source == "wechat" else []
-                if "__bg_gif" in classes:
-                    backgrounds.append(link)
-                elif "js_img_placeholder" in classes or "wx_img_placeholder" in classes:
-                    placeholders.append(link)
-                elif not (source == "wechat" and img.get("data-type") == "svg"):
-                    add_image(link)
+            if img.parent.name == "math":
+                link = _image_url(url, _image_src(img))
+                img.parent["preview-slot"] = images.index(link) if link in images else -1
             img.decompose()
-        for link in placeholders:
-            add_image(link)
-        if not images:
-            for link in backgrounds:
-                add_image(link)
         for anchor in main.find_all("a"):
             dest = anchor.get("href", "")
             try:
@@ -559,10 +697,10 @@ def parse_document(url, html):
         for h in main.find_all("h1"):
             if _visible(h) == title:
                 h.decompose()
-        content = md_convert(str(main), heading_style="ATX", bullets="-").strip()
+        content = _ArticleMarkdown(heading_style="ATX", bullets="-").convert_soup(main).strip()
         content = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", content)
         plain = _visible(main)
-        if len(plain) < 18 or (
+        if (len(plain) < 18 and not equations) or (
             source == "wechat" and not soup.select_one("#js_content, .rich_media_content, article")
         ):
             content = ""
@@ -589,6 +727,7 @@ def parse_document(url, html):
         "author": author[:90].strip(),
         "content": (content or description)[:240000].strip(),
         "images": images,
+        "legacy_formula_images": legacy_formula_images,
         "tags": tags[:6],
         "fetch_status": "partial" if partial else "completed",
         "fetch_error": "仅取得网页预览，可补充正文或图片" if partial else "",

@@ -49,11 +49,11 @@ APK=android/app/build/outputs/apk/release/app-release.apk
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r backend/requirements.txt
-PYTHONPATH=backend .venv/bin/python -m unittest discover -s backend/tests -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=backend .venv/bin/python -m unittest discover -s backend/tests -v
 (cd frontend && npm run check)
 ```
 
-测试中的公众号和小红书页面为合成样例，回归测试无需访问实际平台。
+测试中的公众号和小红书页面为合成样例，回归测试无需访问实际平台。比较独立构建时请从新的解压目录开始。上面的测试命令避免在源码树内生成 `__pycache__`，以免空缓存目录被包含在 Chaquopy 的应用资源包中。
 
 ## Android 与界面测试
 

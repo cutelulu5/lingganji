@@ -1,6 +1,7 @@
 """Durable work. Only phone-local model jobs can run without connectivity."""
 
 import json
+import re
 
 from app import database as data
 from app.services import ai_service, graph_service
@@ -81,10 +82,16 @@ def _fetch(root, device, a):
             raise ValueError("短链指向已有收藏，已保留本条的标签和想法。可搜索原文章标题查看。")
     html = _decode_page(page)
     del page
-    parsed = parse_document(final_url, html)
+    # Older articles kept only JPEG content hashes, with no record of which
+    # pictures the user attached. Never remove an image by position or size.
+    legacy = bool(a["images"] and a["revision"] > 1 and "$$" not in a["clean_content"])
+    parsed = parse_document(final_url, html, check_legacy_images=legacy)
     del html
-    downloaded = []
-    for url in parsed["images"]:
+    downloaded = {}
+    obsolete = set()
+    # Only recheck previews eligible for the old eight-image gallery. A new
+    # save (or a subsequent refresh) never downloads the equation bitmaps.
+    for url in parsed["images"] + parsed["legacy_formula_images"]:
         if device.isOffline():
             return
         with data.connect(root) as db:
@@ -92,8 +99,12 @@ def _fetch(root, device, a):
                 return
         try:
             filename = str(device.image(url, final_url))
-            if filename and data.MEDIA.fullmatch(filename) and filename not in downloaded:
-                downloaded.append(filename)
+            if not data.MEDIA.fullmatch(filename):
+                continue
+            if url in parsed["legacy_formula_images"]:
+                obsolete.add(filename)
+            else:
+                downloaded[url] = filename
         except Exception:
             continue
     with data.connect(root, True) as db:
@@ -111,9 +122,22 @@ def _fetch(root, device, a):
         if not parsed["content"] and not downloaded and not parsed["title"]:
             raise ValueError("未能读到正文，链接已保存")
         title = current["title"] if current["custom_title"] else parsed["title"] or current["title"]
-        body = data.clean(parsed["content"], 240000)
+        retained = [name for name in current["images"] if name not in obsolete]
+        images = data.clean_images(retained + list(downloaded.values()), root)
+
+        def local_equation(match):
+            slot = int(match[2])
+            if slot < len(parsed["images"]):
+                name = downloaded.get(parsed["images"][slot])
+                if name in images:
+                    return f"![{match[1]}](media/{name})"
+            return "〔公式图片未保存〕"
+
+        body = re.sub(
+            r"!\[(行内公式|独立公式)\]\(formula:(\d)\)", local_equation, parsed["content"]
+        )
+        body = data.clean(body, 240000)
         tags = graph_service.extract_topics(title, body, parsed["tags"])
-        images = data.clean_images(current["images"] + downloaded, root)
         use_ai = (
             current["ai_status"] == "pending"
             and bool(body)

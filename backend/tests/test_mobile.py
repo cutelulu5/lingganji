@@ -30,6 +30,13 @@ XHS = "https://www.xiaohongshu.com/explore/n1"
 SHORT = "https://xhslink.com/a/abc"
 WECHAT_HTML = (FIXTURES / "wechat.html").read_text(encoding="utf8")
 XHS_HTML = (FIXTURES / "xhs.html").read_text(encoding="utf8")
+MATH_HTML = r"""<meta property="og:image" content="/inline.png">
+<h1 id="activity-name">三角形的面积</h1>
+<div id="js_content">
+<p>取底边<span class="inline-equation" data-formula="b_1" data-formula-type="inline-equation"><span leaf=""><img data-src="/inline.png"></span></span>，高为<span data-formula="h"><img data-src="/height.png"></span>。</p>
+<section class="block-equation" data-formula="\displaystyle A = \frac{b_1 h}{2}"><img data-src="/display.png"></section>
+<p>再看下方示意图，比较两种计算方法。</p><img data-src="/figure.jpg">
+</div>"""
 
 
 def mobile_xhs(count=11):
@@ -109,6 +116,85 @@ class Device:
 
 
 class ParserTests(unittest.TestCase):
+    def test_wechat_equations_keep_source_placement_and_ignore_og_preview(self):
+        parsed = parse_document(MP, MATH_HTML)
+        self.assertEqual(parsed["fetch_status"], "completed")
+        self.assertEqual(parsed["images"], ["https://mp.weixin.qq.com/figure.jpg"])
+        self.assertEqual(parsed["legacy_formula_images"], [])
+        self.assertEqual(
+            parsed["content"],
+            "取底边$$b_1$$，高为$$h$$。\n\n$$\n"
+            r"\displaystyle A = \frac{b_1 h}{2}"
+            "\n$$\n\n再看下方示意图，比较两种计算方法。",
+        )
+
+    def test_wechat_leading_figure_takes_priority_over_separate_share_cover(self):
+        html = """<meta property="og:image" content="/cropped.jpg">
+        <div id="js_content">
+        <section><span><img data-src="/original.png"></span></section>
+        <p>图中各项的关系可由<span data-formula="x+y"></span>得到。</p></div>"""
+        self.assertEqual(
+            parse_document(MP, html)["images"], ["https://mp.weixin.qq.com/original.png"]
+        )
+        without_figure = html.replace('<img data-src="/original.png">', "")
+        self.assertEqual(
+            parse_document(MP, without_figure)["images"], ["https://mp.weixin.qq.com/cropped.jpg"]
+        )
+
+    def test_equations_do_not_exhaust_gallery_and_legacy_check_is_bounded(self):
+        body = "".join(
+            f'<span data-formula="x_{n % 4}"><img data-src="/{n}.png"></span>' for n in range(253)
+        )
+        figures = "".join(f'<img src="/plot-{n}.jpg">' for n in range(11))
+        html = f'<div id="js_content"><p>{body}</p>{figures}</div>'
+        parsed = parse_document(MP, html, check_legacy_images=True)
+        self.assertEqual(parsed["content"], " ".join(f"$$x_{n % 4}$$" for n in range(253)))
+        self.assertEqual(
+            parsed["images"], [f"https://mp.weixin.qq.com/plot-{n}.jpg" for n in range(8)]
+        )
+        self.assertEqual(
+            parsed["legacy_formula_images"],
+            [f"https://mp.weixin.qq.com/{n}.png" for n in range(8)],
+        )
+
+    def test_equation_attributes_mathml_and_katex_do_not_duplicate_the_visual_copy(self):
+        html = r"""<article>
+        <p>开头<img data-tex="\(\alpha_i^{*} &lt; \beta_j\)" src="/1">中间
+        <math alttext="c^2"><msup>副本</msup></math>最后。</p>
+        <span class="katex-display"><span class="katex"><math><semantics>
+        <annotation encoding="application/x-tex">x = \sqrt{1 + y^2}</annotation>
+        </semantics></math><span>副本</span></span></span>
+        <img class="math-formula" src="/2" alt="\[r = 2a\]">
+        <img alt="图示" src="/keep.jpg" width="35">
+        </article>"""
+        result = parse_document("https://example.org/math", html)
+        self.assertIn(r"开头$$\alpha_i^{*} < \beta_j$$中间", result["content"])
+        self.assertIn("$$c^2$$最后。", result["content"])
+        self.assertIn("$$\nx = \\sqrt{1 + y^2}\n$$", result["content"])
+        self.assertIn("$$\nr = 2a\n$$", result["content"])
+        self.assertNotIn("副本", result["content"])
+        self.assertEqual(result["content"].count("$$"), 8)
+        self.assertEqual(result["images"], ["https://example.org/keep.jpg"])
+
+    def test_equations_in_tables_and_ordinary_code(self):
+        html = r"""<div id="js_content"><table>
+        <tr><th>项目</th><th>字母</th></tr>
+        <tr><td>大小</td><td><span data-formula="|X_i| &amp; \|v\|"></span></td></tr>
+        </table><p>价格 $5 和 $6。</p>
+        <pre><code><span data-formula="ignored">x_1</span></code></pre></div>"""
+        body = parse_document(MP, html)["content"]
+        self.assertIn(r"$$\vert X_i\vert  & \Vert v\Vert $$", body)
+        self.assertIn("价格 $5 和 $6。", body)
+        self.assertIn("x_1", body)
+        self.assertNotIn("ignored", body)
+
+    def test_tex_does_not_turn_into_topics_or_obscure_numeric_results(self):
+        body = r"达到 $$98.5\%$$。向量 $$\boldsymbol{z}_t$$。" * 6
+        plain = graph_service.text_only(body)
+        self.assertIn("98.5%", plain)
+        self.assertNotIn("boldsymbol", plain)
+        self.assertNotIn("boldsymbol", graph_service.extract_topics("向量", body))
+
     def test_wechat(self):
         a = parse_document(MP, WECHAT_HTML)
         self.assertEqual(a["source_platform"], "wechat")
@@ -412,6 +498,93 @@ class LibraryTests(unittest.TestCase):
 
     def step(self):
         return main.step(self.root, self.device)
+
+    def test_equations_offline_restore_and_no_new_preview_downloads(self):
+        self.device.pages[MP] = {"url": MP, "html": MATH_HTML}
+        aid = self.save(url=MP)
+        self.assertTrue(self.step())
+        self.assertEqual(
+            self.device.calls, [("page", MP), ("image", "https://mp.weixin.qq.com/figure.jpg", MP)]
+        )
+        self.device.offline = True
+        main.initialize(self.root)
+        body = self.get(aid)["clean_content"]
+        self.assertEqual(body, parse_document(MP, MATH_HTML)["content"])
+        path = Path(self.root) / "math.zip"
+        self.assertEqual(backup.export_bundle(self.root, path), {"articles": 1, "images": 1})
+        with tempfile.TemporaryDirectory() as output:
+            main.initialize(output)
+            self.assertEqual(backup.import_bundle(output, path)["added"], 1)
+            with db.connect(output) as c:
+                self.assertEqual(db.get_article(c, aid)["clean_content"], body)
+
+    def test_refresh_replaces_only_matching_legacy_equation_images(self):
+        manual, stale, figure = (
+            self.device.image("https://mp.weixin.qq.com/" + name, MP)
+            for name in ("mine.png", "inline.png", "figure.jpg")
+        )
+        aid = self.save(
+            url=MP,
+            title="手动标题",
+            manual_tags=["平面几何"],
+            reflection="值得练习",
+            clean_content="旧正文",
+            images=[manual, stale, figure],
+        )
+        self.call("update", id=aid, data={"is_favorited": True})
+        other = self.save(images=[stale])
+        self.device.pages[MP] = {"url": MP, "html": MATH_HTML}
+        self.call("job", id=aid, action="fetch")
+        self.assertTrue(self.step())
+        current = self.get(aid)
+        self.assertEqual(current["images"], [manual, figure])
+        self.assertEqual(current["title"], "手动标题")
+        self.assertEqual(current["manual_tags"], ["平面几何"])
+        self.assertTrue(current["is_favorited"])
+        self.assertEqual(current["reflection"], "值得练习")
+        self.assertIn("$$b_1$$", current["clean_content"])
+        self.assertEqual(self.get(other)["images"], [stale])
+        self.assertTrue((Path(self.root) / "media" / stale).is_file())
+        self.device.calls.clear()
+        self.call("job", id=aid, action="fetch")
+        self.assertTrue(self.step())
+        self.assertEqual(
+            self.device.calls, [("page", MP), ("image", "https://mp.weixin.qq.com/figure.jpg", MP)]
+        )
+        self.assertEqual(self.get(aid)["images"], [manual, figure])
+
+    def test_equation_image_without_tex_is_bound_to_its_own_offline_file(self):
+        page = """<div id="js_content"><p>起点<span class="inline-equation">
+        <span><img alt="公式" data-src="/small"></span></span>终点</p>
+        <img class="block-equation" data-src="/large">
+        <img class="inline-equation" src="/fail"><img src="/keep"></div>"""
+        self.device.pages[MP] = {"url": MP, "html": page}
+        store = self.device.image
+        self.device.image = lambda link, ref: "" if link.endswith("/fail") else store(link, ref)
+        aid = self.save(url=MP)
+        self.assertTrue(self.step())
+        article = self.get(aid)
+        self.assertEqual(len(article["images"]), 3)
+        inline, block, figure = article["images"]
+        self.assertIn(f"起点![行内公式](media/{inline})终点", article["clean_content"])
+        self.assertIn(f"![独立公式](media/{block})", article["clean_content"])
+        self.assertIn("〔公式图片未保存〕", article["clean_content"])
+        self.assertNotIn(figure, article["clean_content"])
+        self.assertNotIn("formula:", article["clean_content"])
+
+    def test_legacy_image_only_article_and_unavailable_preview(self):
+        stale = self.device.image("https://mp.weixin.qq.com/inline.png", MP)
+        unverified = self.device.image("https://mp.weixin.qq.com/height.png", MP)
+        aid = self.save(url=MP, images=[stale, unverified], fetch=False)
+        self.device.pages[MP] = {"url": MP, "html": MATH_HTML}
+        store = self.device.image
+        self.device.image = lambda url, ref: "" if url.endswith("height.png") else store(url, ref)
+        self.call("job", id=aid, action="fetch")
+        self.assertTrue(self.step())
+        article = self.get(aid)
+        self.assertNotIn(stale, article["images"])
+        self.assertIn(unverified, article["images"])
+        self.assertEqual(article["clean_content"], parse_document(MP, MATH_HTML)["content"])
 
     def test_durable_offline_and_recovery(self):
         self.device.offline = True

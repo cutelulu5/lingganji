@@ -52,6 +52,8 @@ https://github.com/notofonts/noto-cjk
 """,
 )
 for path in sorted((docs / "licenses").glob("*.txt")):
+    if path.name == "remark-math-MIT.txt":
+        continue  # Included in the versioned JavaScript group below.
     block(path.stem, path.read_text())
 packages = sorted((build / "python/pip/release/common").glob("*.dist-info"))
 if not packages:
@@ -66,8 +68,13 @@ for path, data in npm.items():
     if not path or data.get("dev"):
         continue
     directory = front / path
-    text = license_file(directory)
     meta = json.loads((directory / "package.json").read_text())
+    # The npm tarball omits the monorepo license. Source at the release gitHead:
+    # https://github.com/remarkjs/remark-math/blob/d5d0660b150810a535bbb07eac6cc96a4510aa24/license
+    if (meta["name"], meta["version"]) == ("remark-math", "6.0.0"):
+        text = (docs / "licenses" / "remark-math-MIT.txt").read_text()
+    else:
+        text = license_file(directory)
     grouped.setdefault(text, []).append(f"{meta['name']} {meta['version']}")
 for text, names in grouped.items():
     block("JavaScript / " + ", ".join(names), text)

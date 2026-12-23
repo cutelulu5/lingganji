@@ -1,4 +1,4 @@
-灵感迹 1.0.2
+灵感迹 1.0.3
 
 本应用直接改自 Trove AI v1.4.2
 https://github.com/weaiw/trove-ai
@@ -6,7 +6,7 @@ https://github.com/weaiw/trove-ai
 Copyright (C) 2026 Trove AI contributors
 Copyright (C) 2026 灵感迹 contributors
 
-修改日期为 2026 年 12 月 22 日。原始软件及本修改版按 GNU Affero General Public License 第三版或其后版本发布，不提供担保。本修改版由独立开发者制作，与原团队无隶属关系。
+修改日期为 2026 年 12 月 23 日。原始软件及本修改版按 GNU Affero General Public License 第三版或其后版本发布，不提供担保。本修改版由独立开发者制作，与原团队无隶属关系。
 
 保留和改造了上游链接识别、正文提取、模型输出清洗、图分析、回顾引用、阅读和收藏界面。服务端入口、账户、多用户及远程存储已移除。新增 Android 宿主、私有 SQLite 存储、系统分享和文件选择器、设备端文字识别、本地中文主题匹配、模型直连与离线工作流。
 
@@ -14,6 +14,8 @@ Copyright (C) 2026 灵感迹 contributors
 
 1.0.2 将解压后的网页读取上限提高到 20 MiB，减少解析大网页时的内存复制。
 
-与此 APK 一同交付的 Lingganji-1.0.2-source.zip 含本修改版的对应源代码、构建脚本、许可证与测试。若分发 APK，请同时提供完整的对应源代码和许可文件。原项目的 GitHub 地址供追溯上游使用。
+1.0.3 保留公众号正文内的公式源码，用随包提供的 KaTeX 和字体在本地排版，修复公式预览图集中在文章顶部的问题。
+
+与此 APK 一同交付的 Lingganji-1.0.3-source.zip 含本修改版的对应源代码、构建脚本、许可证与测试。若分发 APK，请同时提供完整的对应源代码和许可文件。原项目的 GitHub 地址供追溯上游使用。
 
 下面依次附原项目许可说明、GNU AGPL 全文及第三方软件声明。

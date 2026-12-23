@@ -227,6 +227,62 @@
   max-width: 100%;
   user-select: text;
 }
+.markdown .equation {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overflow-wrap: normal;
+  white-space: nowrap;
+  letter-spacing: normal;
+  line-height: 1.4;
+  padding: 0.14em 0.12em;
+}
+.markdown .equation .katex {
+  font-size: 1.05em;
+}
+.markdown .equation.block {
+  display: block;
+  margin: 0 0 1em;
+  padding-block: 0.35em;
+}
+/* Center short expressions. Wide expressions start at the left edge and
+   scroll independently without shifting the rest of the page. */
+.markdown .equation .katex-display {
+  margin: 0;
+  min-width: max-content;
+}
+.markdown .equation::-webkit-scrollbar {
+  display: block;
+  height: 3px;
+}
+.markdown .equation::-webkit-scrollbar-track {
+  background: var(--line);
+}
+.markdown .equation::-webkit-scrollbar-thumb {
+  background: var(--light);
+  border-radius: 2px;
+}
+.markdown .equation-image {
+  display: inline-block;
+  width: auto;
+  height: 1.25em;
+  max-width: 100%;
+  object-fit: contain;
+  vertical-align: middle;
+  background: white;
+}
+.markdown .equation-image.block {
+  display: block;
+  margin: 0.5em auto;
+  height: auto;
+}
+.markdown .math-source {
+  font: 0.9em/1.5 monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .read-actions {
   display: flex;
   gap: 10px;

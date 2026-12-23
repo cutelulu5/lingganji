@@ -458,6 +458,7 @@ public class LocalEngineTest {
     public static final class PageFixture {
         final MockResponse response;
         String imageUrl;
+        int imageCalls;
 
         PageFixture(MockResponse response) {
             this.response = response;
@@ -470,6 +471,7 @@ public class LocalEngineTest {
         }
 
         public String image(String url, String referer) {
+            imageCalls++;
             imageUrl = url;
             return "";
         }
@@ -485,6 +487,45 @@ public class LocalEngineTest {
         public long modelRevision() {
             return 0;
         }
+    }
+
+    @Test
+    public void wechatEquationsRemainInOrderAfterOfflineReopen() throws Exception {
+        StringBuilder html = new StringBuilder("<div id='js_content'>");
+        for (int i = 0; i < 236; i++) {
+            html.append("<p>第")
+                    .append(i)
+                    .append("项<span class='inline-equation' ")
+                    .append("data-formula='\\alpha_{")
+                    .append(i)
+                    .append("}'>")
+                    .append("<span leaf><img data-src='/preview-")
+                    .append(i)
+                    .append(".png'></span></span>。</p>");
+        }
+        for (int i = 0; i < 17; i++) {
+            html.append("<section data-formula-type='block-equation' data-formula='x^")
+                    .append(i)
+                    .append("'><img data-src='/block.png'></section>");
+        }
+        html.append("<img data-src='/diagram.jpg'></div>");
+        PageFixture page = new PageFixture(new MockResponse().setBody(html.toString()));
+        String id =
+                call("save", new JSONObject().put("url", "https://mp.weixin.qq.com/s/math"))
+                        .getJSONObject("data")
+                        .getString("id");
+        assertTrue(engine.callAttr("step", root.getAbsolutePath(), page).toBoolean());
+        device.vault.offline(true);
+        engine.callAttr("initialize", root.getAbsolutePath());
+        JSONObject article = get(id);
+        assertEquals("completed", article.getString("fetch_status"));
+        String content = article.getString("clean_content");
+        assertTrue(content.startsWith("第0项$$\\alpha_{0}$$。"));
+        assertTrue(content.contains("第235项$$\\alpha_{235}$$。"));
+        assertTrue(content.endsWith("$$\nx^16\n$$"));
+        assertEquals(253 * 4, content.length() - content.replace("$", "").length());
+        assertEquals(1, page.imageCalls);
+        assertEquals("https://mp.weixin.qq.com/diagram.jpg", page.imageUrl);
     }
 
     @Test
