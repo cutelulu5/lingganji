@@ -296,6 +296,21 @@ public final class MainActivity extends ComponentActivity {
                     reply.success(true);
                     return;
                 }
+                case "browse" -> {
+                    if (app.device.isOffline()) {
+                        reply.fail("请先关闭离线模式");
+                        return;
+                    }
+                    // Only an article ID crosses this boundary. The browser looks up the URL
+                    // and its revision in the library and never receives this WebView's bridge.
+                    startActivity(
+                            new Intent(this, BrowserActivity.class)
+                                    .putExtra("id", args.getString("id"))
+                                    .putExtra("replace", args.optBoolean("replace"))
+                                    .putExtra("dark", args.optBoolean("dark")));
+                    reply.success(true);
+                    return;
+                }
                 case "open" -> {
                     Uri url = Uri.parse(args.getString("url"));
                     if (!("http".equals(url.getScheme()) || "https".equals(url.getScheme()))

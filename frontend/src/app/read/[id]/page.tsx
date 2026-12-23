@@ -9,6 +9,7 @@ import {
   ArchiveRestore,
   BookOpen,
   CheckCheck,
+  Compass,
   Copy,
   Ellipsis,
   ExternalLink,
@@ -457,7 +458,7 @@ export default function Reader({ id }: { id: string }) {
       error(e);
     }
   };
-  const job = async (action: 'fetch' | 'ai' | 'cancel', vision = false) => {
+  const job = async (action: 'fetch' | 'ai' | 'cancel' | 'browse', vision = false) => {
     if (action !== 'cancel' && config.offline) {
       if (
         await ask({
@@ -472,12 +473,15 @@ export default function Reader({ id }: { id: string }) {
       return;
     }
     if (
-      action === 'fetch' &&
+      (action === 'fetch' || action === 'browse') &&
       hasText &&
       !(await ask({
-        title: '重新读取原文？',
-        body: '成功后会替换已保存的正文，并更新自动提取的内容。你的想法和手动标签会保留。',
-        action: '重新读取',
+        title: action === 'browse' ? '在应用内打开原文？' : '重新读取原文？',
+        body:
+          action === 'browse'
+            ? '点「保存正文和图片」后会替换已有正文。原有图片、想法和手动标签会保留。'
+            : '成功后会替换已保存的正文，并更新自动提取的内容。你的想法和手动标签会保留。',
+        action: action === 'browse' ? '打开网页' : '重新读取',
       }))
     )
       return;
@@ -503,6 +507,15 @@ export default function Reader({ id }: { id: string }) {
         return;
     }
     try {
+      if (action === 'browse') {
+        close();
+        await api('browse', {
+          id,
+          replace: hasText,
+          dark: document.documentElement.classList.contains('dark'),
+        });
+        return;
+      }
       await api('job', { id, action, vision });
       close();
       await refresh();
@@ -578,11 +591,19 @@ export default function Reader({ id }: { id: string }) {
             {(a.fetch_error || a.fetch_status === 'partial' || a.fetch_status === 'failed') && (
               <div className="status-card">
                 <p>
-                  {a.fetch_error ||
-                    (hasText
-                      ? '只读取到部分内容，可手动补充。'
-                      : '目前仅保存了链接，可读取网页或手动补充正文。')}
+                  {/HTTP (401|403)\b/.test(a.fetch_error)
+                    ? '网站可能需要登录或验证。请在应用内打开网页，看到正文后再保存。'
+                    : a.fetch_error ||
+                      (hasText
+                        ? '只读取到部分内容，可手动补充。'
+                        : '目前仅保存了链接，可读取网页或手动补充正文。')}
                 </p>
+                {a.url && (
+                  <button className="primary full browse-page" onClick={() => job('browse')}>
+                    <Compass size={18} />
+                    浏览器辅助收藏
+                  </button>
+                )}
                 <div>
                   <button className="text-button" onClick={() => capture({ edit: a })}>
                     补充内容
@@ -770,7 +791,10 @@ export default function Reader({ id }: { id: string }) {
             />
           )}
           {a.url && !pending && (
-            <Action icon={RefreshCw} label="重新读取原文" onClick={() => job('fetch')} />
+            <>
+              <Action icon={Compass} label="浏览器辅助收藏" onClick={() => job('browse')} />
+              <Action icon={RefreshCw} label="重新读取原文" onClick={() => job('fetch')} />
+            </>
           )}
           {!archived && (
             <Action
@@ -814,7 +838,9 @@ export default function Reader({ id }: { id: string }) {
         <Sheet title="AI 整理" close={close}>
           {!config.base ? (
             <>
-              <p className="hint">添加一个 OpenAI 兼容模型，可以提取摘要和要点，寻找与旧收藏之间的联系。</p>
+              <p className="hint">
+                添加一个 OpenAI 兼容模型，可以提取摘要和要点，寻找与旧收藏之间的联系。
+              </p>
               <button
                 className="primary full gap-before"
                 onClick={() => {

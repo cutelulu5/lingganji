@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/browser_root"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical">
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:minHeight="56dp" android:paddingHorizontal="6dp" android:gravity="center_vertical">
+        <ImageButton android:id="@+id/browser_close"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/browser_close" android:src="@drawable/ic_browser_close"/>
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:orientation="vertical"
+            android:gravity="center" android:paddingVertical="4dp">
+            <TextView android:id="@+id/browser_title"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="@string/browser_title" android:textSize="16sp"
+                android:fontFamily="sans-serif-medium" android:maxLines="1" android:ellipsize="end"/>
+            <TextView android:id="@+id/browser_host"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textSize="12sp" android:singleLine="true" android:ellipsize="start"
+                android:textDirection="ltr"/>
+        </LinearLayout>
+        <ImageButton android:id="@+id/browser_refresh"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/browser_refresh" android:src="@drawable/ic_browser_refresh"/>
+    </LinearLayout>
+    <ProgressBar android:id="@+id/browser_progress" style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent" android:layout_height="2dp" android:max="100"/>
+    <FrameLayout android:id="@+id/browser_page" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1"/>
+    <TextView android:id="@+id/browser_hint" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="10dp" android:layout_marginBottom="9dp"
+        android:accessibilityLiveRegion="polite" android:gravity="center"
+        android:textSize="13sp" android:text="@string/browser_loading"/>
+    <Button android:id="@+id/browser_save" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginHorizontal="18dp"
+        android:layout_marginBottom="14dp" android:padding="10dp"
+        android:minHeight="48dp" android:enabled="false" android:elevation="0dp"
+        android:stateListAnimator="@null" android:fontFamily="sans-serif-medium"
+        android:text="@string/browser_save" android:textSize="16sp"/>
+</LinearLayout>

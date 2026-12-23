@@ -91,6 +91,20 @@ try {
   await pg.locator('.reader h1').waitFor();
   assert.equal(await pg.locator('.reader h1').innerText(), first);
   check('Android share intent, noisy short text, canonical duplicate and preserved title');
+  const panel = pg.locator('.reader .status-card').first();
+  const layout = await panel.evaluate((node) => ({
+    width: node.clientWidth,
+    scroll: node.scrollWidth,
+    heights: [...node.querySelectorAll('button')].map((el) => el.offsetHeight),
+  }));
+  assert.ok(layout.scroll <= layout.width + 1);
+  assert.equal(layout.heights.length, 3);
+  assert.ok(layout.heights.every((height) => height >= 44));
+  await press('浏览器辅助收藏');
+  await pg.getByRole('alertdialog', { name: '当前处于离线模式' }).waitFor();
+  await press('取消');
+  assert.equal(await pg.locator('.reader h1').innerText(), first);
+  check('Assisted save is visible for a link-only item and respects the offline switch');
   await press('补充内容');
   await enter('粘贴正文', '山路上拍照时，留意光线的角度。**摄影**让人发现许多细节。');
   await press('保存修改');
@@ -251,5 +265,5 @@ try {
   );
   process.exitCode = 1;
 } finally {
-  await device.close();
+  await Promise.all(devices.map((connected) => connected.close()));
 }

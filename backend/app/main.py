@@ -23,6 +23,18 @@ def pending(root, device, local):
     return library_jobs.pending(root, device, local)
 
 
+def browser(root, device, aid, revision=None, url=None, html=None, pictures=None):
+    # Native-only entry point. No browser HTML or session is routed through the reader bridge.
+    try:
+        if revision is None:
+            value = library_jobs.browser_target(root, device, aid)
+        else:
+            value = library_jobs.save_browser(root, device, aid, revision, url, html, pictures)
+        return data.dumps({"ok": True, "data": value})
+    except ValueError as exc:
+        return data.dumps({"ok": False, "error": str(exc)[:180]})
+
+
 def reset_requests(root):
     # Stop pending/in-flight model updates when endpoint credentials change.
     with data.connect(root, True) as db:

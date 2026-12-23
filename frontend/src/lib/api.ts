@@ -14,6 +14,7 @@ type Outputs = {
   paste: string;
   copy: true;
   open: true;
+  browse: true;
   share: true;
   pickImage: string[] | null;
   ocr: { text: string; pages: number };

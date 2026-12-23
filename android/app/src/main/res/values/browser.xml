@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">浏览器辅助收藏</string>
+    <string name="browser_close">关闭网页</string>
+    <string name="browser_refresh">刷新网页</string>
+    <string name="browser_loading">正在打开原文…</string>
+    <string name="browser_save">保存正文和图片</string>
+    <string name="browser_hint">如需验证，请先完成验证并展开全文</string>
+    <string name="browser_saving">正在保存…</string>
+    <string name="browser_progress">正在提取正文和配图，请稍候</string>
+</resources>

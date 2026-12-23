@@ -131,5 +131,5 @@ try {
   if (remote && /^\d+$/.test(remote)) adb('reverse', '--remove', 'tcp:' + remote);
   fixture.closeAllConnections();
   fixture.close();
-  await device.close();
+  await Promise.all(devices.map((connected) => connected.close()));
 }

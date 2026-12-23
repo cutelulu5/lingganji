@@ -138,7 +138,7 @@ public final class Device {
         }
     }
 
-    private static HttpUrl publicUrl(HttpUrl url) throws IOException {
+    static HttpUrl publicUrl(HttpUrl url) throws IOException {
         if (url == null || !url.username().isEmpty() || !url.password().isEmpty())
             throw new IOException();
         if (!url.isHttps())
@@ -212,8 +212,10 @@ public final class Device {
 
     static Map<String, Object> readPage(Response r) throws IOException {
         ResponseBody body = r.body();
+        if (r.code() == 401 || r.code() == 403)
+            return Collections.singletonMap("error", "网站可能需要登录或验证（HTTP " + r.code() + "）");
         if (!r.isSuccessful() || body == null)
-            return Collections.singletonMap("error", "原站未开放正文（HTTP " + r.code() + "），可补充文字或截图");
+            return Collections.singletonMap("error", "自动读取失败（HTTP " + r.code() + "），已保留链接");
         MediaType type = body.contentType();
         if (type != null && !type.type().equals("text") && !type.subtype().contains("html"))
             return Collections.singletonMap("error", "这个链接不是网页，可改为粘贴正文");

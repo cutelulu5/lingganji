@@ -552,17 +552,19 @@ class _ArticleMarkdown(MarkdownConverter):
         return f"{space}{fence}{tex}{fence}"
 
 
-def parse_document(url, html, *, check_legacy_images=False):
+def parse_document(url, html, *, check_legacy_images=False, rendered=False):
     """Return content and image candidates. A verification screen is never an article."""
     svc = parser_service
     source = svc.detect_platform(url)
     soup = _ArticleSoup(html, source)
+    if rendered and soup.find(["input", "form", "script", "textarea", "iframe"]):
+        raise ValueError("网页尚未就绪，请先完成验证并打开原文")
     meta = svc._extract_og_metadata(soup)
     title = meta.get("title") or svc._extract_title(soup, source)
     author = meta.get("author") or svc._extract_author(soup, source)
     if title == "Untitled":
         title = ""
-    if source == "xhs":
+    if source == "xhs" and not rendered:
         if title in (
             "小红书",
             "小红书 - 你的生活指南",
@@ -580,7 +582,7 @@ def parse_document(url, html, *, check_legacy_images=False):
         ):
             meta.pop("description", None)
     images, tags = [], []
-    image_limit = 12 if source == "xhs" else 8
+    image_limit = 12 if source == "xhs" or rendered else 8
     content = ""
     legacy_formula_images = []
 
@@ -592,7 +594,7 @@ def parse_document(url, html, *, check_legacy_images=False):
             images.append(link)
         return bool(link)
 
-    if source == "xhs":
+    if source == "xhs" and not rendered:
         note = _extract_xhs_state(soup, url)
         title = (
             _string(note.get("title"))
@@ -657,7 +659,15 @@ def parse_document(url, html, *, check_legacy_images=False):
             "script, style, nav, footer, iframe, noscript, svg, form, aside, button, .advertisement, .sidebar, .comment, .toolbar, .recommend, #js_pc_qr_code, .related-posts, .related-articles, [role=navigation]"
         ):
             tag.decompose()
-        main = BeautifulSoup(svc._extract_content(soup, source, meta), "html.parser")
+        if rendered:
+            # The foreground browser has already selected the visible article and
+            # its gallery. Re-scoring paragraphs could discard sibling images.
+            root = soup.find("article")
+            if root is None:
+                raise ValueError("未找到正文，请先完成验证并打开原文")
+            main = BeautifulSoup(str(root), "html.parser")
+        else:
+            main = BeautifulSoup(svc._extract_content(soup, source, meta), "html.parser")
         previous = _article_images(main, url, source, image_limit) if check_legacy_images else []
         equations, previews = _extract_equations(main, url)
         images = _article_images(main, url, source, image_limit)
@@ -700,12 +710,27 @@ def parse_document(url, html, *, check_legacy_images=False):
         content = _ArticleMarkdown(heading_style="ATX", bullets="-").convert_soup(main).strip()
         content = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", content)
         plain = _visible(main)
-        if (len(plain) < 18 and not equations) or (
+        if (len(plain) < (1 if rendered else 18) and not equations) or (
             source == "wechat" and not soup.select_one("#js_content, .rich_media_content, article")
         ):
             content = ""
     add_image(meta.get("image"))
     marker = (title + " " + (content[:140] if len(content) < 500 else "")).lower()
+    if rendered:
+        if len(content) > 240000:
+            raise ValueError("正文超过 24 万字，请分段复制保存")
+        if not content or any(
+            hint in marker
+            for hint in (
+                "安全验证",
+                "请完成验证",
+                "请登录后",
+                "验证后继续",
+                "just a moment...",
+                "403 forbidden",
+            )
+        ):
+            raise ValueError("还没读到正文，请完成验证并展开全文后再保存")
     if source == "wechat" and not soup.select_one("#js_content, .rich_media_content, article"):
         if "wappoc_appmsgcaptcha" in html or any(
             word in marker for word in ("环境异常", "完成验证", "安全验证", "验证后继续访问")

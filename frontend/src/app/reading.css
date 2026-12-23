@@ -43,6 +43,17 @@
   display: flex;
   gap: 18px;
 }
+.status-card .browse-page {
+  margin: 12px 0 2px;
+}
+.status-card .browse-page + div {
+  justify-content: space-around;
+  gap: 8px;
+}
+.status-card .browse-page + div button {
+  min-height: 44px;
+  flex: 1;
+}
 .status-card .text-button {
   color: inherit;
   font-weight: 650;

@@ -87,18 +87,64 @@ def _fetch(root, device, a):
     legacy = bool(a["images"] and a["revision"] > 1 and "$$" not in a["clean_content"])
     parsed = parse_document(final_url, html, check_legacy_images=legacy)
     del html
+    _store_page(root, device, a, final_url, parsed)
+
+
+def _browser_article(root, device, aid):
+    if device.isOffline():
+        raise ValueError("请先关闭离线模式")
+    with data.connect(root) as db:
+        a = data.get_article(db, aid)
+    if not a["url"] or "pending" in (a["ai_status"], a["fetch_status"]):
+        raise ValueError("这条收藏没有链接或仍在处理中")
+    return a
+
+
+def browser_target(root, device, aid):
+    a = _browser_article(root, device, aid)
+    return {"url": a["url"], "revision": a["revision"], "hasText": bool(a["clean_content"])}
+
+
+def save_browser(root, device, aid, revision, url, html, pictures):
+    """Called by the native Save button only. Never enqueue a login-dependent page or AI job."""
+    if not pictures.active():
+        raise ValueError("已停止保存，原收藏未更改")
+    a = _browser_article(root, device, aid)
+    if a["revision"] != revision:
+        raise ValueError("收藏已更新，请返回后重新打开")
+    url = safe_url(url)
+    if not url.startswith("https://") or len(html) > 1500000:
+        raise ValueError("网页无法保存，请尝试复制正文")
+    parsed = parse_document(url, html, rendered=True)
+    return _store_page(root, device, a, url, parsed, pictures)
+
+
+def _store_page(root, device, a, final_url, parsed, pictures=None):
+    assisted = pictures is not None
+    image_source = pictures if assisted else device
+
+    def current_request(db):
+        if not assisted:
+            return _current(db, a, "fetch_status")
+        if device.isOffline() or not pictures.active():
+            raise ValueError("已停止保存，原收藏未更改")
+        row = db.execute("SELECT revision FROM articles WHERE id=?", (a["id"],)).fetchone()
+        if not row or row[0] != a["revision"]:
+            raise ValueError("收藏已更新或删除，未写入本次内容")
+        return True
+
     downloaded = {}
     obsolete = set()
     # Only recheck previews eligible for the old eight-image gallery. A new
     # save (or a subsequent refresh) never downloads the equation bitmaps.
     for url in parsed["images"] + parsed["legacy_formula_images"]:
-        if device.isOffline():
+        if device.isOffline() and not assisted:
             return
         with data.connect(root) as db:
-            if not _current(db, a, "fetch_status"):
+            if not current_request(db):
                 return
         try:
-            filename = str(device.image(url, final_url))
+            filename = str(image_source.image(url, final_url))
             if not data.MEDIA.fullmatch(filename):
                 continue
             if url in parsed["legacy_formula_images"]:
@@ -108,10 +154,11 @@ def _fetch(root, device, a):
         except Exception:
             continue
     with data.connect(root, True) as db:
-        if not _current(db, a, "fetch_status"):
+        if not current_request(db):
             return
         current = data.get_article(db, a["id"])
-        existing = data.match(db, canonical(final_url))
+        # Keep browser redirects and verification query parameters out of the aliases.
+        existing = data.match(db, canonical(final_url)) if not assisted else None
         if existing and existing != a["id"]:
             if data.collapse_empty_redirect(db, current, existing):
                 return
@@ -134,12 +181,13 @@ def _fetch(root, device, a):
             return "〔公式图片未保存〕"
 
         body = re.sub(
-            r"!\[(行内公式|独立公式)\]\(formula:(\d)\)", local_equation, parsed["content"]
+            r"!\[(行内公式|独立公式)\]\(formula:(\d{1,2})\)", local_equation, parsed["content"]
         )
         body = data.clean(body, 240000)
         tags = graph_service.extract_topics(title, body, parsed["tags"])
         use_ai = (
-            current["ai_status"] == "pending"
+            not assisted
+            and current["ai_status"] == "pending"
             and bool(body)
             and parsed["fetch_status"] == "completed"
             and device.isConfigured()
@@ -164,8 +212,16 @@ def _fetch(root, device, a):
                 a["id"],
             ),
         )
-        db.execute("INSERT OR IGNORE INTO aliases VALUES(?,?)", (canonical(final_url), a["id"]))
+        if not assisted:
+            db.execute("INSERT OR IGNORE INTO aliases VALUES(?,?)", (canonical(final_url), a["id"]))
         data.reindex(db, data.get_article(db, a["id"]), drop_ai=True)
+        if assisted:
+            # Roll back the transaction if the browser closed during local indexing.
+            if not pictures.active() or device.isOffline():
+                raise ValueError("已停止保存，原收藏未更改")
+            saved = {name for name in downloaded.values() if name in images}
+            missed = sum(downloaded.get(link) not in images for link in parsed["images"])
+            return {"images": len(saved), "missed": missed, "length": len(body)}
 
 
 def _ai(root, device, a, model_revision):
