@@ -1,238 +1,155 @@
-"""Trove AI — self-hosted knowledge-management Agent."""
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from contextlib import asynccontextmanager
-from urllib.parse import urlparse
-import asyncio
-import logging
-import httpx
+"""Phone-local replacement for Trove's ASGI entry point. No HTTP server.
 
-from app.config import get_settings
-from app.database import init_db
-from .routers import articles, knowledge, learning, system, assistant, auth, users, wechat, review, research, sync, mcp, concepts, agent_chat, lark
+Requests come from the packaged React origin via an Android WebMessageListener.
+The Android host owns network transport, credential storage and document access.
+"""
 
-settings = get_settings()
-logger = logging.getLogger("trove.auto_backfill")
-logger.setLevel(logging.INFO)
-if not logger.handlers:
-    handler = logging.StreamHandler()
-    handler.setFormatter(logging.Formatter("%(asctime)s [%(name)s] %(levelname)s: %(message)s"))
-    logger.addHandler(handler)
-    logger.propagate = False  # Don't duplicate to parent loggers
+import json
+
+from app import backup
+from app import database as data
+from app.services import graph_insights, graph_service, library_jobs, review_service
 
 
-async def auto_backfill_embeddings():
-    """Background task: periodically check for articles without embeddings and backfill them."""
-    # Wait for everything to be fully initialized before first run
-    await asyncio.sleep(60)
-    
-    while True:
-        try:
-            from app.database import async_session
-            from sqlalchemy import select
-            from app.models.article import Article
-            from app.services.ai_service import llm_service
-            
-            async with async_session() as db:
-                result = await db.execute(select(Article).where(Article.embedding.is_(None)))
-                articles = result.scalars().all()
-                
-                if articles:
-                    logger.info(f"Auto-backfill: found {len(articles)} articles without embeddings")
-                    count = 0
-                    for article in articles:
-                        try:
-                            content = f"{article.title or ''}. {article.summary or ''}. {(article.plain_text or article.raw_content or '')[:2000]}"
-                            embedding = await llm_service.get_embedding(content)
-                            article.embedding = embedding
-                            count += 1
-                            logger.info(f"Auto-backfill: generated embedding for article {article.id} ({article.title[:40]})")
-                        except Exception as e:
-                            logger.error(f"Auto-backfill: embedding failed for {article.id}: {e}")
-                    
-                    await db.commit()
-                    logger.info(f"Auto-backfill: completed {count}/{len(articles)} embeddings")
-                else:
-                    # No missing embeddings, sleep longer
-                    pass
-        except Exception as e:
-            logger.error(f"Auto-backfill scan error: {e}", exc_info=True)
-        
-        # Scan every 5 minutes
-        await asyncio.sleep(300)
+def initialize(root):
+    data.create_db(root)
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Startup and shutdown events."""
-    # Startup
-    await init_db()
-
-    # Start auto-backfill background task
-    backfill_task = asyncio.create_task(auto_backfill_embeddings())
-    logger.info("Auto-backfill background task started (scans every 5 minutes)")
-
-    # Start periodic review cron loop
-    from app.services.review_service import review_cron_loop
-    review_task = asyncio.create_task(review_cron_loop())
-    logger.info("Review cron loop started (60s tick)")
-
-    print(f"🚀 Trove AI started successfully")
-    try:
-        from app.services.proxy_service import apply_proxy_config
-        result = await apply_proxy_config()
-        if not result.get("ok"):
-            logger.warning("Proxy startup apply skipped: %s", result.get("error"))
-    except Exception as exc:
-        logger.warning("Proxy startup apply failed: %s", exc)
-    yield
-    # Shutdown
-    backfill_task.cancel()
-    review_task.cancel()
-    print(f"👋 Trove AI shutting down")
+def step(root, device, local=None):
+    return library_jobs.process_next(root, device, local)
 
 
-app = FastAPI(
-    title="Trove AI",
-    description="Trove AI — self-hosted knowledge-management Agent",
-    version="1.0.0",
-    lifespan=lifespan,
-)
-
-# CORS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:80"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# Handle OPTIONS preflight for ALL routes (fixes CORS preflight 405)
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import Response
-
-class OptionsHandler(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
-        if request.method == "OPTIONS":
-            return Response(
-                status_code=200,
-                headers={
-                    "Access-Control-Allow-Origin": "http://localhost:3000",
-                    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-                    "Access-Control-Allow-Headers": "Authorization, Content-Type, *",
-                    "Access-Control-Max-Age": "86400",
-                }
-            )
-        return await call_next(request)
-
-app.add_middleware(OptionsHandler)
-
-# Routes
-app.include_router(articles.router)
-app.include_router(knowledge.router)
-app.include_router(learning.router)
-app.include_router(system.router)
-app.include_router(assistant.router, prefix="/api")
-
-# Auth & User management
-app.include_router(auth.router)
-app.include_router(users.router)
-
-# WeChat bot binding API
-app.include_router(wechat.router)
-
-# Review schedule API
-app.include_router(review.router)
-
-# Agentic research (SSE stream)
-app.include_router(research.router)
-
-# Obsidian sync API (Obsidian plugin pulls articles to local vault)
-app.include_router(sync.router)
-
-# MCP server — expose knowledge base to external AI agents
-app.include_router(mcp.router)
-
-# Concept synthesis pages
-app.include_router(concepts.router)
-
-# Unified knowledge-management Agent with memory and confirmed write tools
-app.include_router(agent_chat.router)
-
-# Feishu webhook channel and per-user binding
-app.include_router(lark.router)
-
-# Allowed image proxy domains (anti-SSRF protection)
-ALLOWED_IMAGE_DOMAINS = {
-    'mmbiz.qpic.cn',       # WeChat MP CDN
-    'mmbiz.qlogo.cn',      # WeChat MP logo CDN
-    'mmecoa.qpic.cn',      # WeChat alternate CDN
-    'xhscdn.com',          # XHS image CDN (subdomains via endswith match)
-    'douyinpic.com',       # Douyin image CDN
-    'douyinvod.com',       # Douyin video/thumb CDN
-}
+def pending(root, device, local):
+    return library_jobs.pending(root, device, local)
 
 
-@app.get("/api/images/proxy")
-async def proxy_image(url: str = Query(..., description="Original image URL to proxy")):
-    """Proxy images from blocked CDNs (e.g. WeChat mmbiz) with proper Referer headers."""
-    # Validate domain
-    try:
-        parsed = urlparse(url)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid URL")
+def reset_requests(root):
+    # Stop pending/in-flight model updates when endpoint credentials change.
+    with data.connect(root, True) as db:
+        db.execute("""UPDATE articles SET revision=revision+1, ai_status=CASE WHEN summary='' THEN 'none' ELSE 'done' END,
+              ai_error='',vision=0 WHERE ai_status='pending'""")
 
-    domain = parsed.hostname or ""
-    # Allow any subdomain of the trusted domains
-    trusted = any(
-        domain == allowed or domain.endswith('.' + allowed)
-        for allowed in ALLOWED_IMAGE_DOMAINS
-    )
-    if not trusted:
-        raise HTTPException(status_code=403, detail=f"Domain not allowed: {domain}")
 
-    # Determine correct Referer based on domain
-    if 'qpic.cn' in domain or 'qlogo.cn' in domain:
-        referer = 'https://mp.weixin.qq.com/'
-    elif 'xhscdn.com' in domain:
-        referer = 'https://www.xiaohongshu.com/'
-    elif 'douyinpic.com' in domain or 'douyinvod.com' in domain:
-        referer = 'https://www.douyin.com/'
-    else:
-        referer = 'https://mp.weixin.qq.com/'
-
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            proxy_resp = await client.get(
-                url,
-                headers={
-                    'User-Agent': (
-                        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
-                        'AppleWebKit/537.36 (KHTML, like Gecko) '
-                        'Chrome/120.0.0.0 Safari/537.36'
-                    ),
-                    'Referer': referer,
-                    'Accept': 'image/webp,image/avif,image/*,*/*;q=0.8',
-                },
-            )
-            proxy_resp.raise_for_status()
-
-        content_type = proxy_resp.headers.get('content-type', 'image/jpeg')
-        return StreamingResponse(
-            content=proxy_resp.aiter_bytes(),
-            media_type=content_type,
-            headers={
-                'Cache-Control': 'public, max-age=86400',  # 1 day
-            },
+def _review(root, device, days, use_ai):
+    model_revision = device.modelRevision() if use_ai else None
+    with data.connect(root) as db:
+        report = review_service.snapshot(
+            data.catalog(db), data.get_edges(db), days, int(device.offsetMinutes())
         )
-    except httpx.HTTPStatusError as e:
-        raise HTTPException(status_code=e.response.status_code, detail="Upstream error")
-    except httpx.RequestError:
-        raise HTTPException(status_code=502, detail="Failed to fetch image")
+        report["saved"] = review_service.read_cached(db, report)
+    if use_ai:
+        if device.isOffline():
+            raise ValueError("请先关闭离线模式")
+        result = review_service.generate_review_text(device, report, model_revision)
+        with data.connect(root, True) as db:
+            fresh = review_service.snapshot(
+                data.catalog(db), data.get_edges(db), days, int(device.offsetMinutes())
+            )
+            if fresh["fingerprint"] != report["fingerprint"]:
+                raise ValueError("整理期间收藏有更新，请重新生成")
+            db.execute(
+                "INSERT OR REPLACE INTO reviews VALUES(?,?,?,?)",
+                (days, report["fingerprint"], data.dumps(result), data.now()),
+            )
+        report["saved"] = result
+    report.pop("fingerprint")
+    report.pop("sample")
+    return report
 
 
-@app.get("/api/health")
-async def health_check():
-    return {"status": "ok", "app": "Trove AI"}
+def _search(db, query):
+    q = data.one_line(query, 200).lower()
+    # SQLite LIKE with an escaped pattern, including literals %, _, and backslash.
+    p = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    cols = [
+        "title",
+        "author",
+        "clean_content",
+        "summary",
+        "reflection",
+        "url",
+        "manual_tags",
+        "auto_tags",
+        "key_points",
+    ]
+    expr = " OR ".join("lower(" + col + ") LIKE ? ESCAPE '\\'" for col in cols)
+    return [r[0] for r in db.execute("SELECT id FROM articles WHERE " + expr, [p] * len(cols))]
+
+
+def _route(root, device, op, args):
+    aid = args.get("id", "")
+    if op == "review":
+        return _review(root, device, int(args.get("days", 7)), bool(args.get("ai")))
+    if op in ("snapshot", "article", "search", "insights"):
+        with data.connect(root) as db:
+            if op == "article":
+                return data.dto(data.get_article(db, aid))
+            if op == "search":
+                return _search(db, args.get("query", ""))
+            rows = data.catalog(db)
+            edges = data.get_edges(db)
+            redirects = {
+                r[0][3:]: r[1]
+                for r in db.execute("SELECT * FROM aliases WHERE dedup_key LIKE 'id:%'")
+            }
+        if op == "insights":
+            graph = graph_service.graph_rows(rows, edges)
+            return graph_insights.compute_insights(graph["nodes"], graph["edges"])
+        return {"items": [data.dto(a) for a in rows], "edges": edges, "redirects": redirects}
+    with data.connect(root, True) as db:
+        if op == "save":
+            return data.create_article(
+                db, args, root, device.isConfigured() and device.autoAi() and not device.isOffline()
+            )
+        if op == "merge":
+            return data.merge_article(db, aid, args["data"], root)
+        if op == "releaseImages":
+            data.release_images(db, root, args.get("images", []))
+            return True
+        if op == "update":
+            return data.update_article(db, aid, args["data"], root)
+        if op == "job":
+            library_jobs.queue(db, aid, args["action"], device, args.get("vision", False))
+            return True
+        if op == "delete":
+            a = data.get_article(db, aid)
+            db.execute("DELETE FROM articles WHERE id=?", (aid,))
+            db.execute("DELETE FROM reviews")
+            db.commit()
+            data.release_images(db, root, a["images"])
+            return True
+        if op in ("link", "unlink"):
+            source = args["source"]
+            target = args["target"]
+            data.get_article(db, source)
+            data.get_article(db, target)
+            data.put_edge(
+                db,
+                source,
+                target,
+                args.get("relation_type", "related"),
+                args.get("relation_desc", ""),
+                "manual" if op == "link" else "dismissed",
+            )
+            return True
+    raise ValueError("无法识别此操作")
+
+
+def call(root, device, op, payload):
+    try:
+        value = _route(root, device, op, json.loads(payload))
+        return data.dumps({"ok": True, "data": value})
+    except ValueError as exc:
+        return data.dumps({"ok": False, "error": str(exc)[:200] or "请检查输入内容"})
+
+
+def document(root, kind, filename):
+    try:
+        value = (
+            backup.export_bundle(root, filename)
+            if kind == "export"
+            else backup.import_bundle(root, filename)
+        )
+        return data.dumps({"ok": True, "data": value})
+    except ValueError as exc:
+        return data.dumps({"ok": False, "error": str(exc)})

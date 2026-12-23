@@ -1,98 +1,127 @@
-'use client';
-
-import React, { useCallback } from 'react';
-import { BookOpen, Clock, Star, Loader2, Hourglass, XCircle } from 'lucide-react';
-import { useRouter } from 'next/navigation';
-import Link from 'next/link';
+import { useCallback, useState } from 'react';
+import {
+  BookOpen,
+  Camera,
+  Globe2,
+  Hourglass,
+  MessageCircle,
+  PenLine,
+  Star,
+  StickyNote,
+  ChevronDown,
+} from 'lucide-react';
 import type { Article } from '@/lib/types';
+import { media } from '@/lib/api';
+import { dayLabel, sourceName, useLibrary } from '@/lib/library';
 
-interface ArticleCardProps {
-  article: Article;
-}
-
-export default function ArticleCard({ article }: ArticleCardProps) {
-  const router = useRouter();
-
-  const handleTagClick = useCallback(
-    (e: React.MouseEvent, tagName: string) => {
-      e.preventDefault();
-      e.stopPropagation();
-      router.push(`/library?tag=${encodeURIComponent(tagName)}`);
-    },
-    [router]
-  );
-
+export function Source({ item }: { item: Article }) {
+  const type = item.source_platform;
+  const Icon =
+    type === 'wechat'
+      ? MessageCircle
+      : type === 'xhs'
+        ? StickyNote
+        : type === 'image'
+          ? Camera
+          : type === 'note'
+            ? PenLine
+            : Globe2;
   return (
-    <Link
-      href={`/read/${article.id}`}
-      className="block bg-[var(--bg-primary)] rounded-xl p-5 border border-[var(--border-color)] hover:shadow-lg hover:border-[var(--accent)]/20 transition-all duration-200 group"
+    <span className={'source ' + type}>
+      <Icon size={13} />
+      {sourceName(item)}
+    </span>
+  );
+}
+export function StarButton({ item }: { item: Article }) {
+  const { update, error } = useLibrary();
+  return (
+    <button
+      className={'icon-button star' + (item.is_favorited ? ' starred' : '')}
+      aria-label={item.is_favorited ? '取消星标' : '加星标'}
+      aria-pressed={item.is_favorited}
+      onClick={() => update(item.id, { is_favorited: !item.is_favorited }).catch(error)}
     >
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3 mb-3">
-        <h3 className="font-semibold text-[15px] leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors line-clamp-2 flex-1">
-          {article.title}
-        </h3>
-        <Star
-          size={16}
-          className={article.is_favorited ? 'fill-[var(--warning)] text-[var(--warning)]' : 'text-[var(--text-tertiary)]'}
-        />
+      <Star size={19} />
+    </button>
+  );
+}
+export function Tags({ item, limit = 12 }: { item: Article; limit?: number }) {
+  const { go } = useLibrary();
+  const handleTagClick = useCallback((tag: string) => go({ page: 'tag', tag }), [go]);
+  if (!item.tags.length) return null;
+  return (
+    <div className="tags">
+      {item.tags.slice(0, limit).map((t) => (
+        <button key={t.id} onClick={() => handleTagClick(t.name)} className="tag">
+          <span>{t.name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+export default function ArticleCard({ article: a }: { article: Article }) {
+  const { read, config } = useLibrary();
+  const pending = a.fetch_status === 'pending' || a.ai_status === 'pending';
+  const detail = a.reflection || a.summary;
+  return (
+    <article className="article-card">
+      <div className="article-meta">
+        <Source item={a} />
+        <span className="dot" />
+        <time>{dayLabel(a.created_at)}</time>
+        {a.status === 'completed' && <BookOpen size={13} aria-label="已读" />}
+        {a.status === 'archived' && <span>已归档</span>}
+        <StarButton item={a} />
       </div>
-
-      {/* Summary / fetch status indicator (priority: pending_agent > failed > no summary) */}
-      {article.fetch_status === 'pending_agent' ? (
-        <div className="flex items-center gap-1.5 mb-3 text-xs text-[var(--accent)] bg-[var(--accent-light)] px-2.5 py-1.5 rounded-md w-fit">
-          <Hourglass size={12} className="animate-pulse" />
-          <span>等待本地代采…</span>
-        </div>
-      ) : article.fetch_status === 'failed' ? (
-        <div className="flex items-center gap-1.5 mb-3 text-xs text-[var(--danger,#ef4444)] bg-[var(--danger-light,rgba(239,68,68,0.1))] px-2.5 py-1.5 rounded-md w-fit">
-          <XCircle size={12} />
-          <span>代采失败</span>
-        </div>
-      ) : article.summary ? (
-        <p className="text-sm text-[var(--text-secondary)] line-clamp-2 mb-3">
-          {article.summary}
-        </p>
-      ) : article.content_type !== 'note' && (
-        <div className="flex items-center gap-1.5 mb-3 text-xs text-[var(--accent)] bg-[var(--accent-light)] px-2.5 py-1.5 rounded-md w-fit">
-          <Loader2 size={12} className="animate-spin" />
-          <span>AI 正在处理摘要…</span>
-        </div>
-      )}
-
-      {/* Tags - clickable */}
-      {article.tags && article.tags.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 mb-3">
-          {article.tags.slice(0, 4).map((tag) => (
-            <span
-              key={tag.id}
-              onClick={(e) => handleTagClick(e, tag.name)}
-              className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium cursor-pointer hover:opacity-80 hover:scale-105 transition-all"
-              style={{
-                backgroundColor: tag.color + '18',
-                color: tag.color,
-              }}
-            >
-              {tag.name}
+      <button className="article-open" onClick={() => read(a.id)}>
+        <span className="article-copy">
+          <strong>{a.title}</strong>
+          {detail && detail !== a.title && (
+            <span className="excerpt">
+              {a.reflection ? '想法 · ' : ''}
+              {detail}
             </span>
-          ))}
-        </div>
+          )}
+          {pending ? (
+            <span className="state-line">
+              <Hourglass size={12} />
+              {config.offline
+                ? '已暂停，等待联网'
+                : a.fetch_status === 'pending'
+                  ? '等待读取原文'
+                  : '等待模型整理'}
+            </span>
+          ) : a.fetch_status === 'failed' || a.fetch_status === 'partial' ? (
+            <span className="state-line warning">
+              {a.body_length
+                ? a.fetch_status === 'failed'
+                  ? '更新未成功，已保留原文'
+                  : '仅保存了部分内容'
+                : '链接已保存，可补充正文'}
+            </span>
+          ) : (
+            a.ai_status === 'failed' && <span className="state-line warning">整理未完成，点开重试</span>
+          )}
+        </span>
+        {a.images.length > 0 && <img className="thumb" loading="lazy" src={media(a.images[0])} alt="" />}
+      </button>
+      <Tags item={a} limit={3} />
+    </article>
+  );
+}
+export function ArticleList({ items }: { items: Article[] }) {
+  const [limit, show] = useState(35);
+  return (
+    <div className="article-list">
+      {items.slice(0, limit).map((article) => (
+        <ArticleCard key={article.id} article={article} />
+      ))}
+      {items.length > limit && (
+        <button className="text-button more" onClick={() => show((n) => n + 35)}>
+          再看 {Math.min(35, items.length - limit)} 篇<ChevronDown size={15} />
+        </button>
       )}
-
-      {/* Footer */}
-      <div className="flex items-center gap-4 text-xs text-[var(--text-tertiary)]">
-        <span className="flex items-center gap-1">
-          <BookOpen size={12} />
-          {article.source_platform || 'web'}
-        </span>
-        <span className="flex items-center gap-1">
-          <Clock size={12} />
-          {article.reading_time || 1}min
-        </span>
-        {article.author && (
-          <span className="truncate">{article.author}</span>
-        )}
-      </div>
-    </Link>
+    </div>
   );
 }

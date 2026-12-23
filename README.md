@@ -1,459 +1,143 @@
-<div align="center">
+# ![灵感迹 · 让每一次灵感，都有迹可循。](docs/readme/cover.png)
 
-# Trove AI — 拾遗
+<p align="center">
+  <strong>把公众号文章、小红书笔记和自己的想法串起来，看看哪些问题一直让你惦记。</strong>
+</p>
+<p align="center">
+  Android 8.0+ · 本地存储 · 离线可用 · AI 可选
+</p>
+<p align="center">
+  <a href="#为什么做灵感迹">初衷</a> · <a href="#开始使用">开始使用</a> · <a href="#数据与联网">数据与联网</a> · <a href="docs/BUILD.md">本地构建</a>
+</p>
 
-**An open-source, self-hostable knowledge-management Agent built for the Chinese internet.**
+<p align="center">
+  <a href="docs/readme/library.png"><img width="32%" src="docs/readme/feature-library.png" alt="收下好文章。公众号文章、小红书笔记和随笔放在同一个收藏夹里"></a>
+  <a href="docs/readme/graph.png"><img width="32%" src="docs/readme/feature-graph.png" alt="串起新线索。灵感图谱展示 12 篇收藏之间的 27 条关联"></a>
+  <a href="docs/readme/review.png"><img width="32%" src="docs/readme/feature-review.png" alt="回看这一周。近期回顾展示常收藏的主题、与上周的变化和重读建议"></a>
+</p>
+<p align="center">
+  <sub>点图查看完整界面 · Android 15 模拟器截图，使用示例数据</sub>
+</p>
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
-[![Backend: FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688)](https://fastapi.tiangolo.com)
-[![Frontend: Next.js 14](https://img.shields.io/badge/Frontend-Next.js%2014-black)](https://nextjs.org)
-[![pgvector](https://img.shields.io/badge/Vector-pgvector-336791)](https://github.com/pgvector/pgvector)
-[![Responsive: PC · Pad · Mobile](https://img.shields.io/badge/Responsive-PC%20·%20Pad%20·%20Mobile-007aff)]()
-[![Status: active](https://img.shields.io/badge/status-active-success.svg)]()
+## 为什么做灵感迹
 
-[中文 README](README.zh.md) · [Self-host guide](docs/SELF_HOST.md) · [Obsidian plugin](https://github.com/weaiw/trove-sync-obsidian)
+把公众号文章发给微信文件传输助手，在小红书点下收藏，我总想着「周末再看」。
 
-</div>
+可真到了周末，得先想想那篇文章存在哪儿。好不容易翻到，又想不起当时是哪句话打动了我。
 
----
+更容易错过的，是几篇收藏之间的联系。比如，今天我在公众号读到一篇讲怎么做读书笔记的文章，过几天又在小红书存了一条把笔记变成写作素材的经验。它们散在两个平台，放到一起才看得出，我一直在问同一个问题。
 
-## Why Trove AI?
+> **读了这么多，怎样才能写出自己的东西？**
 
-You save 1000 articles. You re-read 5.
+这就是我想做「灵感迹」的原因。**我想留住一篇文章，也想留住它在我脑子里引出的下一个问题。** 等我再遇到这个问题时，能顺着一条线索，找回读过的文章和一路上冒出来的想法。
 
-The problem is not that you save too much. It is that most tools stop at "saved", while real knowledge work starts at "read, connected, compared, and reused." WeChat 收藏 buries materials. Classic read-later tools mostly queue links. **Saving is not knowledge management.**
+## 从一篇收藏，找到一条线索
 
-The exits and changes around tools like Pocket and Omnivore are also a reminder: your personal knowledge base should not depend entirely on somebody else's server.
+**当时为什么收藏？** 在[阅读页](docs/readme/reader.png)写下一句「下一次读书会，从自己改变了什么开始聊」。哪天只记得「读书会」三个字，也能搜到这篇文章。
 
-**Trove AI is a self-hostable knowledge-management Agent.** The web assistant, WeChat Bot, and Feishu Bot share the same private library and memory. The Agent can research and compare sources, then tag, organize, link, and synthesize knowledge after explicit confirmation. It is built first-class for the Chinese internet (WeChat 公众号 / 知乎 / 抖音 / 小红书 / B 站 / 头条 / 掘金 / CSDN), with automatic knowledge graph, concept pages, MCP access, Obsidian sync, and optional Clash/Mihomo subscription proxying built in.
+**它和以前读过的什么内容有关？** 打开[灵感线索](docs/readme/threads.png)，选中「知识管理」，就能沿着[时间线](docs/readme/timeline.png)从《每周一次的笔记整理》读到《让零散的笔记慢慢连起来》。在[图谱](docs/readme/graph.png)里轻触节点能找到关联文章。你也可以在阅读页手动标记哪篇适合先读、哪两篇观点相反。
 
-It's yours to host. It's yours to keep.
-
----
-
-## Highlights
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-#### 📥 Multi-platform capture
-WeChat 公众号 · **视频号 (WeChat Channels)** · 头条 · 抖音 · 小红书 · B 站 · Medium · CSDN · 掘金 — and any OpenGraph-aware URL.
-JS-rendered & no-parser pages (视频号, CSDN, Medium, …) are extracted via a *trafilatura → headless-Chromium render → BeautifulSoup* cascade for clean main-content.
-Ingestion via: browser bookmark, WeChat Bot, paste, upload (PDF/DOCX/EPUB/etc), one-sentence Spark generation.
-
-</td>
-<td width="50%" valign="top">
-
-#### 🧠 Knowledge-management Agent
-The web AI assistant and WeChat Bot use your private library to answer questions, review recent saves, find source material, compare viewpoints, and cite the articles they used.
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-#### 🔍 Semantic search + RAG Q&A
-Ask *"What did I read about prompt engineering?"* → get answer with citations to **your** library, not the public internet.
-
-</td>
-<td width="50%" valign="top">
-
-#### 🕸 Auto-grown knowledge graph
-Each new article finds its 3 closest siblings by semantic distance. Watch your knowledge connect itself.
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-#### 🛤 Learning paths
-One sentence → AI picks articles from your library, orders them, presents as a curriculum.
-
-</td>
-<td width="50%" valign="top">
-
-#### 💬 WeChat Bot ingress
-Forward an article URL, file, image, or voice message to your bot → it is saved to the library or turned into an Agent query. Mobile capture and mobile thinking go into the same knowledge base.
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-#### 📝 One-way Obsidian sync
-Companion plugin writes a Markdown snapshot to your vault. Never overwrites your local edits. Your data survives any future Trove shutdown.
-
-</td>
-<td width="50%" valign="top">
-
-#### 🏢 Multi-tenant, production-grade
-JWT auth · per-user data isolation · revocable sync tokens · service-token impersonation for bots · admin user management.
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-#### 📂 Real knowledge-base craftsmanship
-Folder hierarchy · tag system · archive · favorite · recycle bin · weekly review reminder · related-articles recommender on every read view.
-
-</td>
-<td width="50%" valign="top">
-
-#### 🌐 All content types
-Web links · clipboard paste · PDF · Word · Excel · PPT · images · EPUB · CSV · plain notes · Spark (1-sentence → full article AI generation).
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-#### 📱 Full-device responsive
-**PC · iPad · mobile** all work natively. Touch-optimized reader, gesture-friendly knowledge graph, mobile-first layouts. Use Trove from any device, anywhere.
-
-</td>
-<td width="50%" valign="top">
-
-#### 🌗 Light / dark / system theme
-Auto-switching based on OS preference, or pin to your favorite mode. Eye-friendly serif reader font for long sessions.
-
-</td>
-</tr>
-</table>
-
----
-
-## Screenshots
-
-> ⚠️ Add screenshots in `docs/screenshots/` — see open issues for placeholders.
-
-| Dashboard | Reader | Knowledge graph | Settings |
-|---|---|---|---|
-| _(placeholder)_ | _(placeholder)_ | _(placeholder)_ | _(placeholder)_ |
-
----
-
-## Who is it for?
-
-- **Product managers and researchers** drowning in saved-but-never-read articles
-- **Engineers and lifelong learners** who want their weekly tabs to compound into knowledge
-- **Privacy-conscious users** who don't want their reading habits living in some startup's database
-- **People burned by Pocket / Omnivore shutdowns** wanting data sovereignty
-- **Content curators** building structured personal knowledge bases
-- **Self-hosters** who run their own infrastructure for fun and survival
-- **Cross-device readers** who switch between phone (commute) → iPad (couch) → laptop (desk) and want all three to feel native
-
----
-
-## Compared to alternatives
-
-|  | Trove AI | Pocket | Omnivore | Readwise | Hoarder/Karakeep | Memos |
-|---|---|---|---|---|---|---|
-| Open source | ✅ AGPL-3.0 | ❌ | ✅ (was) | ❌ | ✅ MIT | ✅ MIT |
-| Self-host | ✅ Docker | ❌ | ✅ (defunct) | ❌ | ✅ Docker | ✅ Docker |
-| **Chinese platforms** | **✅ 6+ deep parsers** | ❌ | Weak | ❌ | Weak | N/A |
-| AI summary | ✅ Any provider | ❌ Basic | ✅ | ✅ | ✅ | ❌ |
-| Knowledge graph | ✅ Auto | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Learning paths | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| WeChat Bot | ✅ Built-in | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Feishu Bot | ✅ Built-in | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Confirmed Agent writes | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Obsidian sync | ✅ Plugin | ❌ | ✅ | ✅ Paid | ❌ | ❌ |
-| **Responsive (PC/pad/mobile)** | ✅ All native | ✅ | Limited | ✅ | Limited | Limited |
-| Multi-tenant | ✅ | N/A | ✅ | N/A | Limited | Limited |
-| Status | ✅ Active | ⛔ **Shut down 2024** | ⛔ **Shut down 2024** | ✅ Paid | ✅ Active | ✅ Active |
-
-Trove AI is the **only** option that combines: deep Chinese platform support · WeChat Bot · auto knowledge graph · Obsidian sync · self-host · full-device responsive UI. If any one of those is critical to you, the alternatives don't cover it.
-
----
-
-## Quick Start (5 minutes)
-
-### Prerequisites
-
-- **Docker** ≥ 24.0 with Compose v2 (`docker compose ...`, not `docker-compose`)
-- ~ **4 GB RAM** free
-- ~ **5 GB disk**
-
-That's it. No Python or Node required on the host.
-
-### Steps
-
-```bash
-# 1. Clone
-git clone https://github.com/weaiw/trove-ai.git
-cd trove-ai
-
-# 2. Configure secrets
-cp .env.example .env
-# Edit .env, at minimum:
-#   POSTGRES_PASSWORD=$(openssl rand -base64 24)
-#   SECRET_KEY=$(openssl rand -base64 48)
-
-# 3. (Optional) Pre-fill LLM keys (or skip — configure via web UI later)
-cp backend/app/config_store.example.json backend/app/config_store.json
-
-# 4. Run
-docker compose up -d
-
-# 5. Open
-open http://localhost
-```
-
-First-time setup creates an admin user. The credentials appear in backend logs:
-
-```bash
-docker compose logs backend | grep -i admin
-```
-
-Full self-host guide with troubleshooting: **[`docs/SELF_HOST.md`](docs/SELF_HOST.md)**.
-
-### Cloud deployment
-
-Any Docker-capable VM works. Battle-tested on:
-- **腾讯云 Lighthouse / CVM** (recommended for China users)
-- AWS EC2 t3.medium
-- DigitalOcean 4GB droplet
-- Hetzner CX22
-
-Bring your own reverse proxy (**Caddy / Traefik / Nginx**) for HTTPS, or use Cloudflare Tunnel.
-
----
-
-## Architecture
-
-```
-        ┌──────────────────────────────────────────────────────┐
-        │       Any device — PC · iPad · mobile · browser       │
-        │   • Web app   • WeChat / Feishu Bots   • Obsidian     │
-        └─────────────────────────┬────────────────────────────┘
-                                  │
-                          ┌───────▼───────┐
-                          │  Nginx :80    │
-                          └───┬────────┬──┘
-                              │        │
-                  ┌───────────▼──┐  ┌──▼────────────┐
-                  │  Frontend    │  │  Backend       │
-                  │  (Next.js 14)│  │  (FastAPI)     │
-                  │  Responsive  │  │  async         │
-                  └──────────────┘  └───┬────────────┘
-                                        │
-                  ┌─────────────────────┼─────────────────────┐
-                  │                     │                     │
-        ┌─────────▼──────────┐ ┌────────▼───────┐  ┌──────────▼────────┐
-        │  PostgreSQL 16     │ │  Redis 7       │  │ External APIs     │
-        │  + pgvector        │ │  (cache)       │  │ LLM + embedding   │
-        │  • articles        │ │                │  │ • DeepSeek        │
-        │  • embeddings 1024d│ │                │  │ • 讯飞 / OpenAI   │
-        │  • knowledge_edges │ │                │  │ • SiliconFlow     │
-        │  • users + tokens  │ │                │  │ • any compatible  │
-        └────────────────────┘ └────────────────┘  └───────────────────┘
-```
-
-### Tech stack
-
-| Layer | Choice | Why |
-|-------|--------|-----|
-| Frontend | **Next.js 14** + TypeScript + Tailwind | App router, server components, responsive-first |
-| Backend | **FastAPI** + SQLAlchemy async + pydantic | Async-native, type-safe, auto OpenAPI docs |
-| Database | **PostgreSQL 16** + **pgvector** | One DB for both relational data and vector search |
-| Cache | **Redis 7** | Sessions, queues |
-| Crawler | **Playwright** + **curl_cffi** + httpx | Defeats Chinese anti-bot (TLS fingerprint, XHR intercept, JS VM bypass) |
-| LLM | Any **OpenAI-compatible** | DeepSeek, 讯飞星辰, OpenAI, SiliconFlow, MiniMax, 智谱, ... |
-| Embedding | **SiliconFlow bge-m3** (1024-dim) or local fastembed (384-dim) | Cloud quality with local fallback |
-| Reverse proxy | **Nginx** | Single ingress, fast static serving |
-
----
-
-## Configuration
-
-Everything user-facing is configurable via the web UI:
-
-**Settings page** → AI 对话模型 / 嵌入模型 / 缓存
-
-| What | Where |
-|------|-------|
-| LLM provider + key + model | Settings → AI 对话模型 |
-| Embedding provider + key + model | Settings → 嵌入模型 |
-| Cache clearing / rebuilding | Settings → 系统缓存 |
-| Obsidian sync token | Personal Settings → Obsidian 备份 |
-| WeChat Bot binding | Personal Settings → WeChat |
-| Review schedule | Personal Settings → 周期回顾 |
-
-### Environment variables
-
-| Var | Required | What |
-|-----|----------|------|
-| `POSTGRES_PASSWORD` | ✅ | DB password |
-| `SECRET_KEY` | ✅ | JWT signing secret (≥ 32 random chars) |
-| `OPENAI_API_KEY` | ❌ | Optional fallback if no UI config |
-| `DEEPSEEK_API_KEY` | ❌ | Optional fallback |
-| `SILICONFLOW_API_KEY` | ❌ | Optional fallback |
-| `MINIMAX_API_KEY` | ❌ | Optional fallback |
-| `SERVICE_TOKENS` | ❌ | `tokenA:userA,tokenB:userB` — for bots |
-| `TROVE_PUBLIC_BASE` | ❌ | Public URL for bot deep links |
-
-See `.env.example` for the complete template with comments.
-
----
-
-## API endpoints (high-level)
-
-| Endpoint | Purpose |
-|----------|---------|
-| `POST /api/auth/login` | User login → JWT |
-| `POST /api/articles` | Add article by URL |
-| `POST /api/articles/upload` | Upload file (PDF / Word / EPUB / etc) |
-| `POST /api/articles/notes` | Write a note |
-| `POST /api/articles/spark` | One-sentence → AI-generated article |
-| `POST /api/assistant/ask` | RAG Q&A on your library |
-| `GET /api/knowledge/graph` | Knowledge graph data |
-| `POST /api/learning/paths/generate` | Generate learning path |
-| `POST /api/sync/issue-token` | Mint long-lived Obsidian sync token |
-| `GET /api/sync/articles` | Paginated articles for sync |
-| `POST /api/sync/revoke-all-tokens` | Revoke all sync tokens |
-
-Full OpenAPI spec at `http://localhost/api/docs` once running.
-
----
-
-## Obsidian Sync — companion plugin
-
-Plugin repo: **[weaiw/trove-sync-obsidian](https://github.com/weaiw/trove-sync-obsidian)** (MIT)
-
-**One-shot snapshot to your local vault.** Never overwrites your edits. Your data survives any future shutdown.
-
-Setup:
-
-1. Web app → **Personal Settings → Obsidian Backup → Generate Sync Token**
-2. Download plugin from [Releases](https://github.com/weaiw/trove-sync-obsidian/releases/latest)
-3. Drop into `<your-vault>/.obsidian/plugins/trove-sync/`
-4. In Obsidian → Community plugins → enable **Trove AI Sync**
-5. Paste token + server URL → click **Sync Now**
-
-The plugin auto-detects already-synced articles via dual-OR (sync_state.json ∪ frontmatter scan), so it's safe to lose either side of the index.
-
----
-
-## Documentation
-
-- [`docs/SELF_HOST.md`](docs/SELF_HOST.md) — Full self-host guide with troubleshooting
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — How to contribute
-- API docs at `/api/docs` (auto-generated from FastAPI)
-
----
-
-## FAQ
+**最近我在反复思考什么？** [近期回顾](docs/readme/review.png)可选近 7、30 或 90 天，看看和上个周期相比，哪些主题出现得更频繁。比如，示例里的「阅读」从上周的 0 篇增加到本周的 3 篇。回顾还推荐重读《在纸上，给阅读留出一块空白》，因为它串起了另外 5 篇收藏。点标题就能重读。
 
 <details>
-<summary><strong>Will Trove AI work without paying for an LLM API?</strong></summary>
+<summary><strong>展开看更多界面</strong>　分享链接 · 记下想法 · 回看时间线</summary>
 
-Yes — embedding has a local CPU-only fallback (`BAAI/bge-small-en-v1.5`, 384-dim).
-For LLM features (summary, tags, RAG), you need at least a free-tier API:
-- **DeepSeek** — cheapest at ~$0.27 / 1M tokens
-- **讯飞 / 智谱** — both offer free trial credits
-- **OpenAI / Claude / Gemini** — pay-per-use
-- **MiniMax / SiliconFlow** — generous free tiers
+<p align="center">
+  <a href="docs/readme/share.png"><img width="32%" src="docs/readme/share.png" alt="通过 Android 系统分享导入小红书文案，自动识别其中的链接"></a>
+  <a href="docs/readme/reader.png"><img width="32%" src="docs/readme/reader.png" alt="阅读文章时，在我的想法里写下下次读书会想聊的话题"></a>
+  <a href="docs/readme/timeline.png"><img width="32%" src="docs/readme/timeline.png" alt="知识管理主题的时间线，串起四篇来自公众号的文章和个人随笔"></a>
+</p>
+
+</details>
+
+## 开始使用
+
+把配套的 **`灵感迹-1.0.2.apk`** 复制到手机，在文件管理器中打开并按提示安装。支持 Android 8.0 及以上的 64 位 ARM 和 x86 设备，建议更新 Android System WebView。只有源码时，可按[构建说明](docs/BUILD.md)生成 APK。
+
+**从 1.0.0 或 1.0.1 升级时，直接安装更新，不要卸载旧版。** 打开之前读取失败的收藏，点「读取原文」。如果已手动补过正文，重新读取成功会替换正文，请先备份。想法、手动标签和星标会保留。
+
+1.0.2 把单个网页的读取上限从 8 MiB 提高到 **20 MiB**，并减少读取大网页时的内存占用。可以提取公众号页面靠后的正文，也能读取小红书公开分享页里的作者、文案和图集。全新安装时收藏夹为空。无需注册、搭建服务器或填写模型密钥。
+
+### 试试两条随笔
+
+点底部「＋ → 随笔」，把下面两句话分别保存成两条随笔。无需填标签，断网也能试。
+
+> 阅读时，圈出让我停下来的那句话。
+
+> 写作前，从阅读笔记里挑一个问题。
+
+打开「线索 → 阅读」，两条随笔已经在同一条时间线上了。再去「图谱」轻触任一节点，点「1 篇关联」，就能看到连线的理由——**共同关注「阅读」**。
+
+### 收下真正打动你的第一篇文章
+
+1. **分享或粘贴。** 在系统分享菜单选「灵感迹」。如果微信或小红书没有这个入口，复制链接或整段分享文案，在灵感迹点「＋ → 链接 → 粘贴」。
+2. **留一句想法。** 展开「补充正文、图片和想法」，记下想试的办法或想追问的问题，点「保存到手机」。
+3. **按需补全。** 手机会尝试读取公开内容。遇到登录、验证码或只能看预览的情况，可以保留链接，稍后粘贴正文，或添加截图后点「从图片提取文字」。识别在手机上完成，记得核对结果。
+
+想养成回看的习惯，可以在设置里开启每周提醒。手机会在周日晚上 8 点左右提醒你，系统省电策略可能推迟通知。
+
+## 数据与联网
+
+收藏、图片和想法保存在手机的应用私有目录。**阅读已存内容、搜索、截图识字、提取原句、整理主题、生成图谱和基础回顾都能离线使用。** 读取公开网页时，手机直接访问原网站。只有选择使用 AI 功能时，才会向你配置的模型接口发送相应内容。
+
+**换机、卸载或清除数据前，请先在「设置 → 导出备份」保存 ZIP。** 应用没有云同步，备份文件未加密，请妥善保管。在新手机上选择「导入备份」即可合并收藏，重复的链接或记录会被跳过。
+
+<details>
+<summary><strong>哪些内容会离开手机？</strong></summary>
+
+| 操作 | 数据去向 |
+| --- | --- |
+| 阅读、搜索、标签、文字识别、线索、图谱、基础回顾 | 在手机内完成。词典、简体中文和英文 OCR 数据随 APK 安装 |
+| 添加链接 | 开启读取时，手机直接用 HTTPS 请求原网站及公开图片。单条可关闭「自动读取公开网页」 |
+| 设置 → 离线模式 | 暂停应用内的网页读取和模型请求，包括本机兼容接口。已排队的任务在恢复联网且系统调度后继续。打开原文会先提示，再交给外部应用 |
+| 可选的 AI 整理 | 直接向你指定的模型发送标题、约 1.2 万字符以内的正文片段，以及最多 10 篇相关候选的标题、短摘要和标签。仅在单独选择带图整理时附前 4 张图片 |
+| 可选的模型回顾 | 按需发送最多 30 篇收藏的标题、来源、短摘要和本期与上期的主题统计。基础统计覆盖整个时段 |
+| 导出备份 | 包含收藏、图片、想法、标签和关联。排除模型配置、密钥、回顾缓存、阅读位置和外观设置 |
+
+应用已禁用系统备份，没有用户账号、广告或分析 SDK。模型密钥由 Android Keystore 中的 AES 密钥加密保存。「我的想法」字段不会作为模型输入。如果把私密内容写入标题、正文或标签，它会随对应内容一起发送。OCR 提取并保存的文字属于正文。
+
 </details>
 
 <details>
-<summary><strong>How much does it cost to run?</strong></summary>
+<summary><strong>怎样接入 OpenAI 兼容模型？</strong></summary>
 
-~ **$5-10/month** on a small VPS + LLM API usage.
-At < 1000 articles/month with DeepSeek, expect ~$2-5/month in LLM costs.
-For totally free, use local embedding + skip AI summary features.
+1. 在「设置 → 模型设置」中填入提供方的 Base URL（含需要的版本前缀，如 `https://example.org/v1`）、模型 ID 和 API 密钥。接口无需鉴权时选择「接口无需密钥」。
+2. 点「测试连接」，通过后保存。应用使用非流式 Chat Completions。外部接口需要 HTTPS。请确认提供方的隐私和计费规则。
+3. 在阅读页按篇选择「AI 整理」。如果希望有正文的新收藏自动提交给模型，可开启「自动整理新收藏」，默认关闭。
+
+手机上已有的兼容服务也可使用 `http://127.0.0.1:端口/v1`。即使系统断网，本机接口也能处理随笔或已有正文的收藏。应用内的「离线模式」开关会同时暂停本机和外部模型请求。
+
+APK 未捆绑生成式大模型权重。未配置模型时，摘要采用原句摘录，主题和关系基于词典、标签及图算法。
+
 </details>
 
 <details>
-<summary><strong>Can I migrate from Pocket / Omnivore / Readwise?</strong></summary>
+<summary><strong>网页解析、图谱和备份有哪些限制？</strong></summary>
 
-Direct importer coming in v1.1. Workarounds:
-- Pocket export → individual URL list → bulk paste via `/api/articles/batch`
-- Omnivore → markdown export → use `/api/articles/upload`
+- 只处理公开可访问的内容，不读取微信或小红书账号、Cookie、聊天记录或收藏夹，也不绕过验证。分享短链可能过期或只返回部分字段。只保存链接无法在断网时还原正文。
+- 每个网页最多读取 **20 MiB（20,971,520 字节）**，按解压后的 HTML 大小计算，包含页内脚本和样式。页面超限或结构过于复杂时会提示原因并保留链接。每篇最多保存 24 万个正文字符。
+- 单独下载的图片不占网页额度。小红书公开图集最多读取 12 张图，其他网页最多尝试下载 8 张。每篇最多保存 12 张图片。
+- 手动导入的单图上限为 24 MiB，会转换为本机 JPEG 副本。小红书图文笔记中写在图片上的文字会随图片保存。若要提取为可搜索的正文，可点「编辑 → 从图片提取文字」，核对后保存。OCR 对超长截图、小字和复杂背景可能误识别。
+- 图谱总览最多显示 160 个节点，支持平移、缩放和按标题搜索，可聚焦更早的收藏。图谱洞察最多分析 200 篇。可修改标签和自动关联，关联类型包括相关、前置、延伸和观点对立。AI 结果请根据原文核对。
+- 备份的 JSON 上限为 48 MiB，解压后总量上限为 512 MiB。导入合并已有记录，不会用备份覆盖同一收藏的后续修改。
+
 </details>
+
+## 开发与开源
+
+灵感迹 1.0.2 直接改自 [weaiw/trove-ai v1.4.2](https://github.com/weaiw/trove-ai/tree/3c68b5fe472e70863d951b923a9f6a64da98f0a9)。感谢 Trove AI 原作者与贡献者。[原项目文档](docs/upstream)保留供追溯。
+
+- [本地构建与测试](docs/BUILD.md) · [1.0.2 验证记录](docs/VERIFICATION.md)
+- 包名 `cn.lingganji.mobile`，支持 `arm64-v8a` 和 `x86_64`。已在 Android 15 x86_64 模拟器验证，尚未在 ARM 实体手机上实测。
+- 首次编译需要下载构建依赖。安装后的应用可独立运行，无需电脑或 Docker。
 
 <details>
-<summary><strong>Is anything sent to third parties without my consent?</strong></summary>
+<summary><strong>怎样让 Trove AI 在手机上独立运行？</strong></summary>
 
-Only to the LLM provider **you explicitly configure**. The API key and base URL are entirely under your control.
-For air-gapped operation, use local embedding only and skip LLM-powered features.
-No analytics, no telemetry, no third-party JS in the frontend.
+- [android](android) 是新增 Android 宿主，负责分享、原生选择器、密钥、网页访问、OCR 和 WorkManager 后台任务。静态页面从 APK 资源读取。WebViewAssetLoader 使用的 `appassets.androidplatform.net` 是设备内资源映射，消息桥限制为应用页面来源。
+- [backend/app](backend/app) 保留并改造了 Trove 的 Python 解析器、模型输出清洗、图分析与回顾引用逻辑。Chaquopy 在应用进程里调用这些模块。`main.py` 是本机命令入口，没有 HTTP 监听端口。数据存放于私有 SQLite 数据库和媒体目录。
+- [frontend](frontend) 将上游 React 收藏、阅读、图谱和设置流程调整为手机交互。Gradle 用 Vite 构建静态界面，TypeScript 会在打包时检查。页面不从外网下载脚本或字体。
+
 </details>
 
-<details>
-<summary><strong>Does it work well on mobile?</strong></summary>
-
-Yes — built mobile-first with responsive layouts. Reader, library, search, knowledge graph all touch-optimized.
-v1.1 adds PWA so you can "add to home screen" on iOS / Android.
-</details>
-
-<details>
-<summary><strong>Do I need to know coding to deploy?</strong></summary>
-
-Basic Docker familiarity helps. [`docs/SELF_HOST.md`](docs/SELF_HOST.md) walks through every step.
-If you're stuck, open an issue and the community usually responds within a day.
-</details>
-
-<details>
-<summary><strong>How is data isolated between users?</strong></summary>
-
-Every row in `articles`, `tags`, `folders`, `knowledge_edges`, `learning_paths`, `wechat_accounts` is tagged with `user_id`.
-All queries filter on `current_user.id`. JWT auth + per-user revocable sync tokens.
-Cross-tenant leaks are mechanically prevented at the ORM layer.
-</details>
-
-<details>
-<summary><strong>What happens if I delete an article?</strong></summary>
-
-It goes to a per-user recycle bin (`deleted_at` column). Auto-purge after 30 days, restorable before that.
-The Obsidian plugin **never** propagates deletes — your local file stays unless you manually delete it.
-</details>
-
-<details>
-<summary><strong>Can I run this commercially?</strong></summary>
-
-Yes, under AGPL-3.0: you can charge users for hosting, **as long as you publish your modifications** to those users.
-For closed-source SaaS deployment, contact the maintainer for a commercial license.
-</details>
-
----
-
-## Contributing
-
-See [`CONTRIBUTING.md`](CONTRIBUTING.md).
-
-Especially welcome:
-- New platform parsers (parser_service.py)
-- Translations (English, 日本語, others)
-- UI polish and accessibility
-- Bug reports with reproduction
-- Comparison tests with other LLM providers
-
----
-
-## Acknowledgements
-
-- Built with **[Hermes](https://hermes.ai)** AI coding agent + **[DeepSeek](https://www.deepseek.com)** as the LLM brain — over **2.7 billion tokens** spent in vibe-coding, 0 lines of human-written code
-- Backend: [FastAPI](https://fastapi.tiangolo.com) · [SQLAlchemy](https://www.sqlalchemy.org) · [pgvector](https://github.com/pgvector/pgvector) · [Playwright](https://playwright.dev) · [curl_cffi](https://github.com/lexiforest/curl_cffi)
-- Frontend: [Next.js](https://nextjs.org) · [Tailwind](https://tailwindcss.com) · [lucide-react](https://lucide.dev) · [react-flow](https://reactflow.dev)
-- Embedding: [BAAI/bge-m3](https://huggingface.co/BAAI/bge-m3) · [fastembed](https://github.com/qdrant/fastembed)
-- Inspired by **Pocket**, **Omnivore**, **Readwise** — and frustrated by the first two shutting down
-
----
-
-## License
-
-Core: **[AGPL-3.0](LICENSE)**.
-Obsidian plugin: [MIT](https://github.com/weaiw/trove-sync-obsidian/blob/main/LICENSE).
-
-For commercial closed-source SaaS deployment, contact the maintainer for a separate commercial license.
-
----
-
-<div align="center">
-
-If Trove AI saves your knowledge from yet another startup shutdown,
-**please drop a ⭐ — it costs you nothing and helps the project be discovered.**
-
-</div>
+本修改版按 [AGPL-3.0-or-later](COPYING) 提供。请保留[上游许可](LICENSE)、[修改说明](NOTICE.md)和[第三方声明](docs/THIRD_PARTY.txt)。分发 APK 时请同时提供匹配的完整源代码、构建脚本与许可文件。应用内可通过「设置 → 开源许可」查阅。

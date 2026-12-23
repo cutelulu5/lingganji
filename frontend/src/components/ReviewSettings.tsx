@@ -1,102 +1,145 @@
-'use client';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowUpRight,
+  CalendarDays,
+  ChevronRight,
+  LoaderCircle,
+  Plus,
+  RefreshCcw,
+  Sparkles,
+  NotebookPen,
+} from 'lucide-react';
+import { Choice, Empty, Header, Loading } from './Common';
+import { api, message } from '@/lib/api';
+import { dayLabel, sourceNames, useLibrary } from '@/lib/library';
+import type { Review } from '@/lib/types';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { Loader2, Calendar, Bell, X, AlertCircle, Eye } from 'lucide-react';
-import Link from 'next/link';
-import { api } from '@/lib/api';
-
-type Schedule = Awaited<ReturnType<typeof api.getReviewSchedule>>;
-
-const FREQ_PRESETS = [
-  { value: 1, label: '每日' },
-  { value: 7, label: '每周' },
-  { value: 30, label: '每月' },
-];
+function day(s: string) {
+  return Number(s.slice(5, 7)) + '月' + Number(s.slice(8)) + '日';
+}
+function Activity({ report: r }: { report: Review }) {
+  const { go, byId } = useLibrary();
+  const max = Math.max(1, ...r.days.map((d) => d.count));
+  const date = (s: string) => {
+    const d = new Date(s);
+    return (
+      d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2)
+    );
+  };
+  const bars =
+    r.period < 90
+      ? r.days.map((d) => [d])
+      : Array.from({ length: 13 }, (_, i) => r.days.slice(i * 7, i * 7 + 7));
+  const levels = bars.map((days) => days.reduce((n, d) => n + d.count, 0));
+  const high = Math.max(...levels, max);
+  const [i, active] = useState(-1);
+  const selected = i >= 0 ? bars[i] : undefined;
+  const title = selected
+    ? day(selected[0].date) + (selected.length > 1 ? ' – ' + day(selected[selected.length - 1].date) : '')
+    : '';
+  const open = () => {
+    if (!selected) return;
+    const scope = new Set(selected.map((d) => d.date));
+    const within = r.ids.filter((id) => scope.has(date(byId.get(id)?.created_at || '')));
+    if (within.length) go({ page: 'tag', tag: '', within, title });
+  };
+  const dayName = (d: string) => '日一二三四五六'[new Date(d + 'T12:00:00').getDay()];
+  return (
+    <div className="activity-card">
+      <div className="chart-title">
+        <h3>{r.period === 90 ? '每周收藏' : '每日收藏'}</h3>
+        {selected ? (
+          <button disabled={!levels[i]} onClick={open}>
+            {title} · {levels[i]} 篇 {!!levels[i] && <ChevronRight size={14} />}
+          </button>
+        ) : (
+          <small>活跃 {r.active_days} 天</small>
+        )}
+      </div>
+      <div className={'bars bars-' + r.period}>
+        {bars.map((days, n) => (
+          <button
+            key={n}
+            aria-label={day(days[0].date) + ' 收下 ' + levels[n] + ' 篇'}
+            aria-pressed={i === n}
+            onClick={() => active(i === n ? -1 : n)}
+          >
+            <span
+              style={{ height: Math.max(3, (levels[n] * 76) / high) + 'px' }}
+              className={levels[n] ? '' : 'zero'}
+            >
+              {(r.period === 7 || (levels[n] === high && levels.indexOf(high) === n)) && (
+                <small>{levels[n]}</small>
+              )}
+            </span>
+            {r.period === 7 && <em>{dayName(days[0].date)}</em>}
+          </button>
+        ))}
+      </div>
+      {r.period !== 7 && (
+        <div className="range">
+          <span>{day(r.start)}</span>
+          <span>{day(r.end)}</span>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function ReviewSettings() {
-  const [sched, setSched] = useState<Schedule | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [previewing, setPreviewing] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewText, setPreviewText] = useState<string>('');
-  const [previewCites, setPreviewCites] = useState<{ idx: number; id: string; title: string }[]>([]);
-  const [previewMsg, setPreviewMsg] = useState<string>('');
-  const [toast, setToast] = useState<string>('');
-
-  // Local form state
-  const [enabled, setEnabled] = useState(false);
-  const [freqDays, setFreqDays] = useState(7);
-  const [customFreq, setCustomFreq] = useState<string>('');
-  const [timeOfDay, setTimeOfDay] = useState('09:00');
-
-  const refresh = useCallback(async () => {
+  const { go, read, items, edges, ask, error, capture, config, byId } = useLibrary();
+  const [days, period] = useState(7);
+  const [report, set] = useState<Review>();
+  const [failure, fail] = useState('');
+  const [busy, wait] = useState(false);
+  const [view, format] = useState('ai');
+  const seq = useRef(0);
+  const load = async (ai = false) => {
+    const rev = ++seq.current;
+    fail('');
+    if (ai) wait(true);
     try {
-      const data = await api.getReviewSchedule();
-      setSched(data);
-      setEnabled(data.enabled);
-      setFreqDays(data.frequency_days);
-      if (![1, 7, 30].includes(data.frequency_days)) {
-        setCustomFreq(String(data.frequency_days));
+      const r = await api('review', { days, ai });
+      if (rev === seq.current) {
+        set(r);
+        if (ai) format('ai');
       }
-      setTimeOfDay(data.time_of_day);
-    } catch (e: any) {
-      console.error(e);
+    } catch (e) {
+      if (ai) error(e);
+      else fail(message(e));
     } finally {
-      setLoading(false);
+      if (ai) wait(false);
     }
-  }, []);
-
+  };
   useEffect(() => {
-    refresh();
-  }, [refresh]);
-
-  const isPreset = [1, 7, 30].includes(freqDays);
-  const effectiveFreq = isPreset
-    ? freqDays
-    : Math.max(1, Math.min(90, parseInt(customFreq, 10) || 7));
-
-  const handleSave = async () => {
-    setSaving(true);
-    setToast('');
-    try {
-      const data = await api.updateReviewSchedule({
-        enabled,
-        frequency_days: effectiveFreq,
-        time_of_day: timeOfDay,
-      });
-      setSched(data as Schedule);
-      setToast(enabled ? '已启用周期回顾' : '已保存');
-      setTimeout(() => setToast(''), 2500);
-    } catch (e: any) {
-      setToast(`保存失败: ${e.message || e}`);
-    } finally {
-      setSaving(false);
-    }
+    void load();
+  }, [days, items, edges]);
+  const analyze = async () => {
+    if (config.offline) {
+      if (
+        await ask({ title: '已开启离线模式', body: '使用模型回顾需要先关闭离线模式。', action: '前往设置' })
+      )
+        go({ page: 'settings' });
+    } else if (!config.base) go({ page: 'model' });
+    else if (
+      report &&
+      (await ask({
+        title: '生成模型回顾？',
+        body:
+          '将本期的主题频次、' +
+          report.sample_count +
+          ' 篇收藏的标题、来源和摘要发送到 ' +
+          new URL(config.base).host +
+          '。无摘要时会使用开头的文字。',
+        action: '生成回顾',
+      }))
+    )
+      void load(true);
   };
-
-  const handlePreview = async () => {
-    setPreviewing(true);
-    setPreviewOpen(true);
-    setPreviewText('');
-    setPreviewCites([]);
-    setPreviewMsg('');
-    try {
-      const r = await api.previewReview();
-      setPreviewText(r.text || '');
-      setPreviewCites(r.citations || []);
-      setPreviewMsg(r.message || '');
-    } catch (e: any) {
-      setPreviewMsg(`生成失败: ${e.message || e}`);
-    } finally {
-      setPreviewing(false);
-    }
-  };
-
   // Render text with [[N]] tokens replaced by clickable links to the article.
   const renderTextWithLinks = (
     text: string,
-    citations: { idx: number; id: string; title: string }[],
+    citations: { idx: number; id: string; title: string }[]
   ): React.ReactNode[] => {
     const idxToCite = new Map(citations.map((c) => [c.idx, c]));
     const re = /\[\[(\d+)\]\]/g;
@@ -111,14 +154,9 @@ export default function ReviewSettings() {
       const cite = idxToCite.get(parseInt(m[1], 10));
       if (cite) {
         out.push(
-          <Link
-            key={`cite-${key++}`}
-            href={`/read/${cite.id}`}
-            className="text-[var(--accent)] hover:underline font-medium"
-            onClick={() => setPreviewOpen(false)}
-          >
+          <button className="inline-link" key={key++} onClick={() => read(cite.id)}>
             《{cite.title}》
-          </Link>,
+          </button>
         );
       } else {
         out.push(m[0]);
@@ -131,182 +169,166 @@ export default function ReviewSettings() {
     return out;
   };
 
-  const fmtTime = (iso?: string) => {
-    if (!iso) return '—';
-    const d = new Date(iso);
-    return d.toLocaleString('zh-CN', { hour12: false });
-  };
-
+  const r = report?.period === days ? report : null;
+  const current = (view === 'ai' && r?.saved) || r;
+  const pick = r && byId.get(r.pick);
   return (
-    <div className="bg-[var(--bg-primary)] rounded-xl border border-[var(--border-color)] p-5">
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <Bell size={18} className="text-[var(--accent)]" />
-          <h2 className="font-semibold text-[var(--foreground)]">周期回顾</h2>
-        </div>
+    <>
+      <Header main title="近期回顾" />
+      <div className="pad">
+        <Choice
+          label="回顾周期"
+          value={String(days)}
+          options={[
+            ['7', '近 7 天'],
+            ['30', '近 30 天'],
+            ['90', '近 90 天'],
+          ]}
+          set={(v) => {
+            if (!busy) period(Number(v));
+          }}
+        />
       </div>
-      <p className="text-sm text-[var(--text-secondary)] mb-4">
-        定期把你最近收藏的内容做成知识回顾，推送到你的微信。解决"收藏即遗忘"。
-      </p>
-
-      {loading ? (
-        <div className="flex items-center gap-2 text-sm text-[var(--text-tertiary)]">
-          <Loader2 size={14} className="animate-spin" /> 加载中…
-        </div>
-      ) : (
-        <>
-          {!sched?.has_wechat_binding && (
-            <div className="mb-4 px-3 py-2 rounded-lg bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 flex items-start gap-2 text-xs">
-              <AlertCircle size={14} className="text-yellow-600 mt-0.5 shrink-0" />
-              <span className="text-yellow-800 dark:text-yellow-200">
-                推送渠道是微信 bot——请先在上方「微信 bot」里绑定后再启用周期回顾。
-              </span>
-            </div>
-          )}
-
-          {/* Enable toggle */}
-          <label className="flex items-center justify-between mb-4 cursor-pointer">
-            <span className="text-sm text-[var(--foreground)]">启用周期回顾</span>
-            <span
-              onClick={() => setEnabled(!enabled)}
-              className={`relative inline-block w-10 h-6 rounded-full transition-colors ${
-                enabled ? 'bg-[var(--accent)]' : 'bg-[var(--border-color)]'
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                  enabled ? 'translate-x-4' : ''
-                }`}
-              />
-            </span>
-          </label>
-
-          {/* Config (only enabled when toggle on) */}
-          <div className={enabled ? '' : 'opacity-50 pointer-events-none'}>
-            <div className="mb-3">
-              <label className="block text-xs text-[var(--text-tertiary)] mb-1">频率</label>
-              <div className="flex flex-wrap gap-2">
-                {FREQ_PRESETS.map((p) => (
-                  <button
-                    key={p.value}
-                    onClick={() => setFreqDays(p.value)}
-                    className={`px-3 py-1.5 text-sm rounded-lg border ${
-                      freqDays === p.value
-                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                        : 'bg-[var(--bg-secondary)] text-[var(--text-secondary)] border-[var(--border-color)]'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => {
-                      const f = parseInt(customFreq, 10) || 14;
-                      setFreqDays(f);
-                    }}
-                    className={`px-3 py-1.5 text-sm rounded-lg border ${
-                      !isPreset
-                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                        : 'bg-[var(--bg-secondary)] text-[var(--text-secondary)] border-[var(--border-color)]'
-                    }`}
-                  >
-                    自定义
-                  </button>
-                  <input
-                    type="number"
-                    min={1}
-                    max={90}
-                    value={customFreq}
-                    onChange={(e) => {
-                      setCustomFreq(e.target.value);
-                      const n = parseInt(e.target.value, 10);
-                      if (!isNaN(n) && n >= 1 && n <= 90) setFreqDays(n);
-                    }}
-                    placeholder="14"
-                    className="w-16 px-2 py-1.5 text-sm rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)]"
-                  />
-                  <span className="text-xs text-[var(--text-tertiary)]">天</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="mb-3">
-              <label className="block text-xs text-[var(--text-tertiary)] mb-1">推送时间（上海）</label>
-              <input
-                type="time"
-                value={timeOfDay}
-                onChange={(e) => setTimeOfDay(e.target.value)}
-                className="px-3 py-1.5 text-sm rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)]"
-              />
-            </div>
-
-            {sched?.enabled && (
-              <div className="mb-4 text-xs text-[var(--text-tertiary)] space-y-0.5">
-                <div>下次推送: {fmtTime(sched.next_send_at)}</div>
-                <div>上次推送: {fmtTime(sched.last_sent_at)}</div>
-              </div>
-            )}
-          </div>
-
-          {/* Actions */}
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              className="px-4 py-2 text-sm rounded-lg bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
-            >
-              {saving ? '保存中…' : '保存'}
+      <div className="scroll review" key={days}>
+        {failure ? (
+          <Empty title="回顾生成失败" text={failure} icon={CalendarDays}>
+            <button className="quiet" onClick={() => load()}>
+              重试
             </button>
-            <button
-              onClick={handlePreview}
-              disabled={previewing}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
-            >
-              <Eye size={14} /> {previewing ? '生成中…' : '立即预览'}
-            </button>
-            {toast && <span className="text-xs text-[var(--text-secondary)]">{toast}</span>}
-          </div>
-        </>
-      )}
-
-      {/* Preview modal */}
-      {previewOpen && (
-        <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-          onClick={() => !previewing && setPreviewOpen(false)}
-        >
-          <div
-            className="bg-[var(--bg-primary)] rounded-2xl p-6 max-w-lg w-full max-h-[80vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
+          </Empty>
+        ) : !r || !current ? (
+          <Loading text="正在整理近期收藏" />
+        ) : !r.article_count ? (
+          <Empty
+            icon={CalendarDays}
+            title={'近 ' + days + ' 天没有新收藏'}
+            text={
+              items.length
+                ? '试试更长的回顾周期，或添加一篇新收藏。'
+                : '这里会总结你关注的主题、阅读记录和相关内容。'
+            }
           >
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="font-semibold text-[var(--foreground)]">回顾预览</h3>
-              <button
-                onClick={() => setPreviewOpen(false)}
-                disabled={previewing}
-                className="text-[var(--text-tertiary)] hover:text-[var(--foreground)]"
-              >
-                <X size={18} />
-              </button>
+            <button className="primary" onClick={() => capture()}>
+              <Plus size={17} />
+              添加灵感
+            </button>
+          </Empty>
+        ) : (
+          <>
+            <div className="date-range">
+              <CalendarDays size={15} />
+              {day(r.start)} – {day(r.end)}
             </div>
-            {previewing ? (
-              <div className="flex flex-col items-center py-8">
-                <Loader2 size={28} className="animate-spin text-[var(--accent)] mb-2" />
-                <p className="text-sm text-[var(--text-tertiary)]">LLM 正在写回顾…</p>
+            <div className="review-metrics">
+              <button onClick={() => go({ page: 'tag', tag: '', within: r.ids, title: '本期收藏' })}>
+                <b>{r.article_count}</b>
+                <span>
+                  新收藏 <ArrowUpRight size={12} />
+                </span>
+              </button>
+              <div>
+                <b>{r.read_count}</b>
+                <span>其中已读</span>
               </div>
-            ) : previewMsg ? (
-              <div className="text-center py-8 text-sm text-[var(--text-secondary)]">{previewMsg}</div>
-            ) : (
-              <div className="whitespace-pre-wrap text-sm text-[var(--text-primary)] leading-relaxed">
-                {previewText
-                  ? renderTextWithLinks(previewText, previewCites)
-                  : '（无内容）'}
+              <div>
+                <b>{r.link_count}</b>
+                <span>涉及关联</span>
               </div>
+            </div>
+            <section className="review-story">
+              <div className="chart-title">
+                <h3>{current === r ? <NotebookPen size={17} /> : <Sparkles size={17} />}最近在关注</h3>
+                {r.saved && (
+                  <Choice
+                    label="回顾方式"
+                    value={view}
+                    options={[
+                      ['local', '本地'],
+                      ['ai', 'AI'],
+                    ]}
+                    set={format}
+                    stretch={false}
+                  />
+                )}
+              </div>
+              <p>{renderTextWithLinks(current.text, current.citations)}</p>
+              {current !== r && r.saved && (
+                <small>
+                  {dayLabel(r.saved.generated_at, true)} · 参考 {current.sample_count} 篇
+                </small>
+              )}
+              <button className="text-button" onClick={analyze} disabled={busy}>
+                {busy ? (
+                  <LoaderCircle className="spin" size={16} />
+                ) : r.saved ? (
+                  <RefreshCcw size={15} />
+                ) : (
+                  <Sparkles size={15} />
+                )}
+                {busy
+                  ? '正在生成回顾'
+                  : r.saved
+                    ? '重新生成模型回顾'
+                    : config.base
+                      ? '生成模型回顾'
+                      : '配置模型，深入回顾'}
+              </button>
+            </section>
+            {!!r.topics.length && (
+              <>
+                <div className="section-line">
+                  <h2>关注主题</h2>
+                  <small>对比前 {days} 天</small>
+                </div>
+                <div className="topic-bars">
+                  {r.topics.map((t) => {
+                    const diff = t.count - t.previous;
+                    return (
+                      <button
+                        key={t.tag}
+                        onClick={() =>
+                          go({ page: 'tag', tag: t.tag, within: t.ids, title: '本期 · ' + t.tag })
+                        }
+                      >
+                        <strong>{t.tag}</strong>
+                        <span>
+                          <i style={{ width: (100 * t.count) / r.topics[0].count + '%' }} />
+                        </span>
+                        <b>{t.count} 篇</b>
+                        <em className={diff > 0 ? 'up' : ''}>
+                          {!t.previous ? '新增' : diff > 0 ? '+' + diff : diff || '持平'}
+                        </em>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
             )}
-          </div>
-        </div>
-      )}
-    </div>
+            <Activity report={r} key={days} />
+            <div className="source-counts">
+              {Object.entries(r.sources).map(([k, n]) => (
+                <span key={k}>
+                  {sourceNames[k] || '其他网页'} <b>{n}</b>
+                </span>
+              ))}
+            </div>
+            {pick && (
+              <>
+                <div className="section-line">
+                  <h2>值得重读</h2>
+                </div>
+                <button className="revisit" onClick={() => read(pick.id)}>
+                  <span>
+                    <strong>{pick.title}</strong>
+                    {pick.summary && <span className="excerpt">{pick.summary}</span>}
+                  </span>
+                  <ChevronRight size={18} />
+                </button>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </>
   );
 }

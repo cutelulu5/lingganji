@@ -1,0 +1,90 @@
+# 本地构建与测试
+
+以下命令在解压后的源码根目录执行，示例使用 Bash。开发时可直接用 Android Studio 打开 `android`，请先安装前端依赖，并确保 Gradle 进程的 PATH 中可以找到 Node、npm 和 Python。
+
+## 环境
+
+- JDK 17，设置 `JAVA_HOME`。
+- Android SDK Platform 36、Build Tools 35.0.0、Platform Tools。设置 `ANDROID_HOME` 并把 `$ANDROID_HOME/platform-tools` 加入 PATH，或在 `android/local.properties` 中设置本机的 `sdk.dir`。
+- Node.js 20 或更新版本和 npm。本次构建使用 Node 26.14.0 与 npm 11.21.3。
+- 可执行的 CPython 3.12，需含标准库和 venv。构建脚本默认用 `python3.12`，可通过 `-Pchaquopy.buildPython=/实际路径/python3.12` 指定。
+- Gradle 8.11.1 的 Wrapper 已随源码附上。使用 Android Gradle Plugin 8.10.1 和 Chaquopy 17.0.0。APK 内嵌 CPython 3.12，运行手机无需预装 Python。
+
+第一次构建会从 Gradle、Google Maven、Maven Central、插件仓库、JitPack、npm 与 Python 软件源获取依赖。已包含 OCR 数据、词典、前端资源源码、锁文件和第三方声明。构建和运行都无需启动 Trove 服务器。
+
+## 调试包
+
+```bash
+(cd frontend && npm ci --ignore-scripts --no-audit --no-fund)
+(cd android && ./gradlew :app:assembleDebug :app:lintDebug)
+```
+
+Gradle 的 `buildWeb` 运行 TypeScript 检查和 Vite 构建。若解压工具丢失可执行权限，可先运行 `chmod +x android/gradlew`。输出位于 `android/app/build/outputs/apk/debug/app-debug.apk`。
+
+## 正式包
+
+发布者需自行管理签名。设置以下 4 个环境变量后执行构建。请从私密的本机环境或密钥管理工具注入凭据，勿写入仓库、日志或公开的构建配置。
+
+| 变量 | 内容 |
+| --- | --- |
+| `LGJ_KEYSTORE` | 签名文件绝对路径 |
+| `LGJ_KEY_ALIAS` | 签名别名 |
+| `LGJ_STORE_PASSWORD` | 密钥库密码 |
+| `LGJ_KEY_PASSWORD` | 私钥密码 |
+
+```bash
+export SOURCE_DATE_EPOCH=1797897600
+(cd android && ./gradlew :app:assembleRelease :app:lintRelease)
+APK=android/app/build/outputs/apk/release/app-release.apk
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+"$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$APK"
+```
+
+`SOURCE_DATE_EPOCH` 让 CPython 使用基于内容的字节码缓存头，便于比较独立构建的文件。构建工具还会写入可变的签名块元数据，整包哈希可能不同。
+
+未设置 `LGJ_KEYSTORE` 时会生成 `app-release-unsigned.apk`，可通过 Android Studio 的签名流程签署。源码包不含任何私钥。覆盖安装需保留包名、使用同一签名并正确增加版本号。签名不同时，请先用旧应用导出备份。直接卸载会丢失本机收藏。
+
+## 核心回归
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+PYTHONPATH=backend .venv/bin/python -m unittest discover -s backend/tests -v
+(cd frontend && npm run check)
+```
+
+测试中的公众号和小红书页面为合成样例，回归测试无需访问实际平台。
+
+## Android 与界面测试
+
+使用单独的空白 64 位模拟器，确保 adb 指向正确的设备。正式包和调试包的签名不同，请在测试机上操作。以下 Android 测试使用独立的临时资料库，兼容接口使用测试专用的本机模拟响应。
+
+```bash
+export EMULATOR_SERIAL=emulator-5554
+export ADB_PORT=5037
+(cd android && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest)
+adb -P "$ADB_PORT" -s "$EMULATOR_SERIAL" install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb -P "$ADB_PORT" -s "$EMULATOR_SERIAL" install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -P "$ADB_PORT" -s "$EMULATOR_SERIAL" shell am instrument -w cn.lingganji.mobile.test/androidx.test.runner.AndroidJUnitRunner
+adb -P "$ADB_PORT" -s "$EMULATOR_SERIAL" shell am start -W -n cn.lingganji.mobile/.MainActivity
+(cd frontend && npm test)
+```
+
+另有一项飞行模式回归，用于验证没有网络时，手机本机的兼容接口仍能处理随笔。使用没有任何收藏和模型配置的专用模拟器。打开系统飞行模式、关闭 Wi-Fi，保持灵感迹内的离线开关关闭。在调试应用首页执行下列命令。
+
+```bash
+(cd frontend && node tests/loopback.mjs)
+```
+
+测试通过临时的 `adb reverse` 映射发回预设回答，结束时关闭测试接口并移除自己的映射。模拟响应只能验证请求格式、队列、写入、展示和引用。实际模型的输出质量与调用费用由所选服务决定。两套测试都不随正式 APK 分发。
+
+## 更新词典和许可
+
+- `backend/app/words.tsv.gz` 来自 jieba 0.42.1 的词频与 IDF 数据，生成脚本会核对输入压缩包的校验值。需要更新时运行 `python3.12 tools/build_lexicon.py /path/to/jieba-0.42.1.tar.gz`。
+- `android/app/src/main/assets/ocr` 里的 `eng` 和 `chi_sim` 来自 [tessdata_fast 的固定版本](https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd)。字体 `title.woff2` 为 Noto Serif CJK SC Bold 子集。各自的说明在 [第三方声明](THIRD_PARTY.txt) 中。
+- 依赖变化后，在前端已完成 `npm ci` 的前提下运行下列命令，复核依赖版本及所适用的许可，再重新打包。
+
+```bash
+(cd android && ./gradlew :app:runtimeInventory :app:installReleasePythonRequirements)
+python3.12 tools/notices.py
+```

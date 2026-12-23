@@ -1,0 +1,85 @@
+.settings .minor {
+  margin-top: 24px;
+}
+.local-info {
+  display: flex;
+  align-items: center;
+  padding: 20px;
+  gap: 15px;
+  background: var(--tint);
+  color: var(--brand);
+  border-radius: 18px;
+  margin-top: 6px;
+}
+.local-info p {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.local-info b {
+  font-size: 16px;
+}
+.settings .action-row,
+.theme-row {
+  padding: 16px 0;
+  gap: 12px;
+}
+.settings .hint {
+  margin: 11px 4px;
+}
+.theme-row .choice {
+  padding: 3px;
+}
+.theme-row .choice button {
+  font-size: 12px;
+  padding: 6px 11px;
+}
+.secret {
+  position: relative;
+}
+.secret input {
+  padding-right: 49px;
+}
+.secret .icon-button {
+  position: absolute;
+  right: 5px;
+  bottom: 3px;
+  color: var(--muted);
+}
+.privacy {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.privacy svg {
+  margin-top: 3px;
+}
+.model .danger {
+  margin-top: 10px;
+}
+.result,
+.notice-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 0 11px;
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 13px;
+}
+.notice-line {
+  color: var(--warn);
+  padding: 11px 14px;
+  background: var(--caution);
+  border-radius: 11px;
+  margin-bottom: 16px;
+}
+.licenses pre {
+  font: 13px/1.65 monospace;
+  user-select: text;
+  margin: 5px 0;
+  white-space: pre-wrap;
+  color: var(--body);
+}

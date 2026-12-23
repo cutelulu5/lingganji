@@ -1,0 +1,257 @@
+"""Durable work. Only phone-local model jobs can run without connectivity."""
+
+import json
+
+from app import database as data
+from app.services import ai_service, graph_service
+from app.services.parser_service import canonical, parse_document, safe_url
+
+
+def queue(db, aid, action, device, vision=False):
+    a = data.get_article(db, aid)
+    if action == "cancel":
+        db.execute(
+            """UPDATE articles SET revision=revision+1,
+            fetch_status=CASE WHEN fetch_status='pending' THEN CASE WHEN clean_content='' THEN 'partial' ELSE 'completed' END ELSE fetch_status END,
+            ai_status=CASE WHEN ai_status='pending' THEN CASE WHEN summary='' THEN 'none' ELSE 'done' END ELSE ai_status END,
+            vision=0 WHERE id=?""",
+            (aid,),
+        )
+        return
+    if device.isOffline():
+        raise ValueError("已开启离线模式，可在设置中关闭")
+    if action == "fetch" and a["url"]:
+        db.execute(
+            """UPDATE articles SET fetch_status='pending',fetch_error='',revision=revision+1,
+            ai_status=?,ai_error='',vision=0 WHERE id=?""",
+            (
+                "pending"
+                if device.autoAi() and device.isConfigured()
+                else ("done" if a["summary"] else "none"),
+                aid,
+            ),
+        )
+    elif action == "ai":
+        if not device.isConfigured():
+            raise ValueError("请先配置模型")
+        if not a["clean_content"] and not (a["images"] and vision):
+            raise ValueError("没有可分析的正文，请先补充内容")
+        if a["fetch_status"] == "pending":
+            raise ValueError("文章还在读取中")
+        db.execute(
+            "UPDATE articles SET ai_status='pending',ai_error='',vision=?,revision=revision+1 WHERE id=?",
+            (int(bool(vision)), aid),
+        )
+    else:
+        raise ValueError("无法处理这条收藏")
+
+
+def _current(db, a, field):
+    r = db.execute(
+        "SELECT revision,fetch_status,ai_status FROM articles WHERE id=?", (a["id"],)
+    ).fetchone()
+    return bool(r and r["revision"] == a["revision"] and r[field] == "pending")
+
+
+def _decode_page(page):
+    """Decode the bounded Java byte array via its buffer, without a JVM text copy."""
+    raw = page.get("html")
+    if isinstance(raw, str):
+        return raw
+    try:
+        return str(raw, str(page.get("charset") or "utf-8"), "replace")
+    except LookupError:
+        # Some Android charset aliases are not available in embedded Python.
+        return str(raw, "utf-8", "replace")
+
+
+def _fetch(root, device, a):
+    page = device.page(a["url"])
+    error = page.get("error")
+    if error:
+        raise ValueError(str(error))
+    final_url = safe_url(str(page.get("url")))
+    with data.connect(root, True) as db:
+        if not _current(db, a, "fetch_status"):
+            return
+        existing = data.match(db, canonical(final_url))
+        if existing and existing != a["id"]:
+            if data.collapse_empty_redirect(db, data.get_article(db, a["id"]), existing):
+                return
+            raise ValueError("短链指向已有收藏，已保留本条的标签和想法。可搜索原文章标题查看。")
+    html = _decode_page(page)
+    del page
+    parsed = parse_document(final_url, html)
+    del html
+    downloaded = []
+    for url in parsed["images"]:
+        if device.isOffline():
+            return
+        with data.connect(root) as db:
+            if not _current(db, a, "fetch_status"):
+                return
+        try:
+            filename = str(device.image(url, final_url))
+            if filename and data.MEDIA.fullmatch(filename) and filename not in downloaded:
+                downloaded.append(filename)
+        except Exception:
+            continue
+    with data.connect(root, True) as db:
+        if not _current(db, a, "fetch_status"):
+            return
+        current = data.get_article(db, a["id"])
+        existing = data.match(db, canonical(final_url))
+        if existing and existing != a["id"]:
+            if data.collapse_empty_redirect(db, current, existing):
+                return
+            raise ValueError("这条链接指向已有收藏，当前内容已保留")
+        # A partial preview must not overwrite previously saved full text.
+        if parsed["fetch_status"] == "partial" and current["clean_content"]:
+            raise ValueError("本次只取得预览，已保留原有内容")
+        if not parsed["content"] and not downloaded and not parsed["title"]:
+            raise ValueError("未能读到正文，链接已保存")
+        title = current["title"] if current["custom_title"] else parsed["title"] or current["title"]
+        body = data.clean(parsed["content"], 240000)
+        tags = graph_service.extract_topics(title, body, parsed["tags"])
+        images = data.clean_images(current["images"] + downloaded, root)
+        use_ai = (
+            current["ai_status"] == "pending"
+            and bool(body)
+            and parsed["fetch_status"] == "completed"
+            and device.isConfigured()
+        )
+        if parsed["source_platform"] == "other" and a["source_platform"] != "other":
+            parsed["source_platform"] = a["source_platform"]
+        db.execute(
+            """UPDATE articles SET title=?,author=?,source_platform=?,clean_content=?,auto_tags=?,
+            images=?,fetch_status=?,fetch_error=?,ai_status=?,ai_error='',vision=0,summary='',key_points='[]',
+            updated_at=?,revision=revision+1 WHERE id=?""",
+            (
+                title,
+                parsed["author"] or current["author"],
+                parsed["source_platform"],
+                body,
+                data.dumps(tags),
+                data.dumps(images),
+                parsed["fetch_status"],
+                parsed["fetch_error"],
+                "pending" if use_ai else "none",
+                data.now(),
+                a["id"],
+            ),
+        )
+        db.execute("INSERT OR IGNORE INTO aliases VALUES(?,?)", (canonical(final_url), a["id"]))
+        data.reindex(db, data.get_article(db, a["id"]), drop_ai=True)
+
+
+def _ai(root, device, a, model_revision):
+    with data.connect(root) as db:
+        if not _current(db, a, "ai_status"):
+            return
+        others = data.catalog(db, a["id"])
+    parsed = ai_service.parse_article(device, a, others, model_revision)
+    with data.connect(root, True) as db:
+        if not _current(db, a, "ai_status"):
+            return
+        body = a["clean_content"]
+        if parsed["image_text"] and parsed["image_text"] not in body:
+            body = data.clean(body + "\n\n### 图片文字\n\n" + parsed["image_text"], 240000)
+        title = a["title"]
+        if (
+            not a["custom_title"]
+            and parsed["title"]
+            and (not a["url"] or a["fetch_status"] != "completed")
+        ):
+            title = parsed["title"]
+        tags = parsed["tags"] or a["auto_tags"]
+        db.execute(
+            """UPDATE articles SET title=?,clean_content=?,summary=?,key_points=?,auto_tags=?,ai_status='done',
+             ai_error='',vision=0,updated_at=?,revision=revision+1 WHERE id=?""",
+            (
+                title,
+                body,
+                parsed["summary"],
+                data.dumps(parsed["key_points"]),
+                data.dumps(tags),
+                data.now(),
+                a["id"],
+            ),
+        )
+        data.reindex(db, data.get_article(db, a["id"]), drop_ai=True)
+        for edge in parsed["edges"]:
+            other = edge["target"] if edge["target"] != a["id"] else edge["source"]
+            if db.execute("SELECT 1 FROM articles WHERE id=?", (other,)).fetchone():
+                data.put_edge(
+                    db,
+                    edge["source"],
+                    edge["target"],
+                    edge["relation_type"],
+                    edge["relation_desc"],
+                    "ai",
+                    edge["weight"],
+                )
+
+
+def _where(device, local):
+    # A link awaiting extraction can also have auto-AI enabled. Do not submit
+    # it until the page is available, even if the two workers run concurrently.
+    if local is None:
+        return "fetch_status='pending' OR ai_status='pending'"
+    if device.isLocalModel():
+        if local:
+            return "ai_status='pending' AND fetch_status<>'pending'"
+        return "fetch_status='pending'"
+    return "0" if local else "fetch_status='pending' OR ai_status='pending'"
+
+
+def pending(root, device, local):
+    if device.isOffline():
+        return False
+    with data.connect(root) as db:
+        where = _where(device, local)
+        return db.execute(f"SELECT 1 FROM articles WHERE {where} LIMIT 1").fetchone() is not None
+
+
+def process_next(root, device, local=None):
+    """One idempotent unit per call. Killing the process leaves 'pending' durable."""
+    if device.isOffline():
+        return False
+    model_revision = device.modelRevision()
+    with data.connect(root) as db:
+        where = _where(device, local)
+        row = db.execute(
+            f"SELECT * FROM articles WHERE {where} ORDER BY created_at ASC,rowid ASC LIMIT 1"
+        ).fetchone()
+        if not row:
+            return False
+        a = data._decode(row)
+    fetch = a["fetch_status"] == "pending"
+    try:
+        if fetch:
+            _fetch(root, device, a)
+        else:
+            _ai(root, device, a, model_revision)
+    except Exception as exc:
+        if device.isOffline():
+            return False
+        msg = "暂时无法读取，链接已保存" if fetch else "整理失败，原收藏已保留"
+        if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
+            # Native transport supplies localized errors, never request headers.
+            s = str(exc)
+            if s and any("\u4e00" <= c <= "\u9fff" for c in s):
+                msg = data.one_line(s, 160)
+        with data.connect(root, True) as db:
+            if not _current(db, a, "fetch_status" if fetch else "ai_status"):
+                return True
+            if fetch:
+                db.execute(
+                    """UPDATE articles SET fetch_status='failed', fetch_error=?,
+                  ai_status=CASE WHEN summary='' THEN 'none' ELSE 'done' END,updated_at=? WHERE id=?""",
+                    (msg, data.now(), a["id"]),
+                )
+            else:
+                db.execute(
+                    "UPDATE articles SET ai_status='failed',ai_error=?,vision=0,updated_at=? WHERE id=?",
+                    (msg, data.now(), a["id"]),
+                )
+    return True

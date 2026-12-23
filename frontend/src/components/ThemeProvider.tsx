@@ -1,70 +1,31 @@
-'use client';
+import React, { createContext, useContext, useEffect, useLayoutEffect, useState } from 'react';
+import { api } from '@/lib/api';
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-
-type Theme = 'light' | 'dark';
-
+export type Theme = 'system' | 'light' | 'dark';
 interface ThemeContextType {
   theme: Theme;
-  toggleTheme: () => void;
+  dark: boolean;
+  setTheme: (value: Theme) => void;
 }
-
-const ThemeContext = createContext<ThemeContextType>({
-  theme: 'light',
-  toggleTheme: () => {},
-});
-
+const ThemeContext = createContext<ThemeContextType>({ theme: 'system', dark: false, setTheme: () => {} });
 export function useTheme() {
   return useContext(ThemeContext);
 }
 
+const query = window.matchMedia('(prefers-color-scheme: dark)');
 export default function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setTheme] = useState<Theme>('light');
-  const [mounted, setMounted] = useState(false);
-
-  // Initialize theme on mount
+  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('theme') as Theme) || 'system');
+  const [system, setSystem] = useState(query.matches);
   useEffect(() => {
-    const stored = localStorage.getItem('theme') as Theme | null;
-    if (stored === 'dark' || stored === 'light') {
-      setTheme(stored);
-    } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      setTheme('dark');
-    }
-    setMounted(true);
+    const handler = () => setSystem(query.matches);
+    query.addListener(handler);
+    return () => query.removeListener(handler);
   }, []);
-
-  // Apply theme class to <html>
-  useEffect(() => {
-    if (!mounted) return;
-    const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
+  const dark = theme === 'dark' || (theme === 'system' && system);
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle('dark', dark);
     localStorage.setItem('theme', theme);
-  }, [theme, mounted]);
-
-  // Listen for system preference changes
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const handler = (e: MediaQueryListEvent) => {
-      // Only auto-switch if user hasn't explicitly set a preference
-      if (!localStorage.getItem('theme')) {
-        setTheme(e.matches ? 'dark' : 'light');
-      }
-    };
-    mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
-  }, []);
-
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
-
-  return (
-    <ThemeContext.Provider value={{ theme, toggleTheme }}>
-      {children}
-    </ThemeContext.Provider>
-  );
+    if (window.Lingganji) void api('theme', { dark }).catch(() => {});
+  }, [theme, dark]);
+  return <ThemeContext.Provider value={{ theme, dark, setTheme }}>{children}</ThemeContext.Provider>;
 }

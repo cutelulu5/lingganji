@@ -1,0 +1,103 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+def web = file('../../frontend')
+def core = file('../../backend')
+def python = providers.gradleProperty('chaquopy.buildPython').orElse('python3.12').get()
+
+android {
+    namespace 'cn.lingganji.mobile'
+    compileSdk 36
+    buildToolsVersion '35.0.0'
+
+    defaultConfig {
+        applicationId 'cn.lingganji.mobile'
+        minSdk 26
+        targetSdk 36
+        versionCode 3
+        versionName '1.0.2'
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        if (System.getenv('LGJ_KEYSTORE')) {
+            release {
+                storeFile file(System.getenv('LGJ_KEYSTORE'))
+                storePassword System.getenv('LGJ_STORE_PASSWORD')
+                keyAlias System.getenv('LGJ_KEY_ALIAS')
+                keyPassword System.getenv('LGJ_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv('LGJ_KEYSTORE')) signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+    sourceSets {
+        main {
+            assets.srcDirs += [file('../../frontend/dist'), layout.buildDirectory.dir('generated/notices')]
+        }
+    }
+    lint { abortOnError true }
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.12"
+        buildPython(python)
+        pip {
+            install "-r", new File(core, "requirements.txt").absolutePath
+            options "--only-binary", ":all:"
+        }
+    }
+    sourceSets {
+        main {
+            srcDir core
+            include 'app/**/*.py', 'app/words.tsv.gz'
+        }
+    }
+}
+
+def buildWeb = tasks.register('buildWeb', Exec) {
+    workingDir web
+    def windows = System.getProperty('os.name').toLowerCase().contains('windows')
+    commandLine (windows ? 'npm.cmd' : 'npm'), 'run', 'build'
+    inputs.dir(new File(web, 'src'))
+    inputs.files(new File(web,'vite.config.ts'),new File(web,'index.html'),new File(web,'package-lock.json'),new File(web,'tsconfig.json'))
+    outputs.dir(new File(web, 'dist'))
+}
+def copyNotices = tasks.register('copyNotices', Sync) {
+    from('../..') { include 'LICENSE', 'COPYING', 'NOTICE.md', 'docs/THIRD_PARTY*' }
+    into layout.buildDirectory.dir('generated/notices')
+}
+tasks.named('preBuild').configure { dependsOn(buildWeb, copyNotices) }
+
+dependencies {
+    implementation 'androidx.activity:activity:1.10.1'
+    implementation 'androidx.webkit:webkit:1.13.0'
+    implementation 'androidx.exifinterface:exifinterface:1.4.1'
+    implementation 'androidx.work:work-runtime:2.10.1'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+}
+
+// Used to regenerate docs/THIRD_PARTY.txt when changing dependencies.
+tasks.register("runtimeInventory") {
+    doLast {
+        File out = file("$buildDir/reports/runtime-libraries.txt")
+        out.parentFile.mkdirs()
+        out.text = configurations.releaseRuntimeClasspath.resolvedConfiguration.resolvedArtifacts
+            .collect { it.moduleVersion.id.toString() }.toSet().sort().join("\n") + "\n"
+    }
+}

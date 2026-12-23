@@ -1,563 +1,405 @@
-'use client';
-
-import React, { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  Trash2, RefreshCw, CheckCircle2, AlertCircle,
-  Loader2, Zap, Cpu, Download, Upload, Settings2,
-  Eye, EyeOff, Activity, Server, HardDrive, Cog, Globe,
-  Github, ExternalLink, GitBranch, Shield, MessageSquare, Route
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Bell,
+  Check,
+  CloudOff,
+  Eye,
+  EyeOff,
+  FileText,
+  HardDrive,
+  LoaderCircle,
+  LockKeyhole,
+  Palette,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  WifiOff,
 } from 'lucide-react';
+import { api, message } from '@/lib/api';
+import { useLibrary } from '@/lib/library';
+import { Action, Choice, Field, Header, IconButton, Loading, Toggle } from '@/components/Common';
+import { useTheme } from '@/components/ThemeProvider';
+import type { Theme } from '@/components/ThemeProvider';
 
-const API_BASE = '/api/system';
-
-// 系统配置接口现要求超管 token（后端 require_superadmin_strict），所有请求都带上登录态
-function authHeaders(extra?: Record<string, string>): Record<string, string> {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('trove_token') : null;
-  return { ...(extra || {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) };
-}
-
-interface ConfigField {
-  key: string;
-  label: string;
-  type: 'string' | 'text' | 'url' | 'password' | 'select' | 'number';
-  required: boolean;
-  placeholder?: string;
-  options?: { label: string; value: string }[];
-  default?: string;
-}
-
-interface ConfigGroup {
-  name: string;
-  fields: ConfigField[];
-  _values?: Record<string, string>;
-}
-
-interface VersionInfo {
-  name: string;
-  version: string;
-  commit?: string | null;
-  repo: string;
-  releases_url: string;
-  update_check_enabled: boolean;
-}
-
-interface UpdateInfo {
-  ok: boolean;
-  disabled?: boolean;
-  current: string;
-  latest?: string | null;
-  has_update: boolean;
-  release_url?: string;
-  published_at?: string;
-  checked_at?: string;
-  message: string;
-}
-
-export default function SettingsPage() {
-  // Cache state
-  const [cacheSize, setCacheSize] = useState<number | null>(null);
-  const [cacheLoading, setCacheLoading] = useState(false);
-  const [cacheMessage, setCacheMessage] = useState<{text:string;ok:boolean}|null>(null);
-
-  // Config state
-  const [configs, setConfigs] = useState<ConfigGroup[]>([]);
-  const [editGroup, setEditGroup] = useState<string | null>(null);
-  const [editValues, setEditValues] = useState<Record<string, string>>({});
-  const [showPasswords, setShowPasswords] = useState<Record<string, boolean>>({});
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ok:boolean;message:string;latency_ms?:number}|null>(null);
-  const [saving, setSaving] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-
-
-  // Load cache stats
-  useEffect(() => {
-    fetch(`${API_BASE}/stats`, { headers: authHeaders() })
-      .then(r => r.json())
-      .then(d => setCacheSize(d.cache_size_mb))
-      .catch(() => {});
-  }, []);
-
-  // Load configs
-  useEffect(() => {
-    fetch(`${API_BASE}/config`, { headers: authHeaders() })
-      .then(r => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
-      .then(d => {
-        if (d.groups && Array.isArray(d.groups)) {
-          setConfigs(d.groups);
-        } else {
-          setLoadError('配置格式异常');
-        }
-      })
-      .catch(e => setLoadError(e.message));
-  }, []);
-
-  useEffect(() => {
-    fetch(`${API_BASE}/version`)
-      .then(r => r.json())
-      .then(d => setVersionInfo(d))
-      .catch(() => {});
-  }, []);
-
-  // Cache actions
-  const handleClearCache = async () => {
-    setCacheLoading(true);
-    setCacheMessage(null);
-    try {
-      const r = await fetch(`${API_BASE}/cache`, { method: 'DELETE', headers: authHeaders() });
-      const d = await r.json();
-      setCacheMessage({ text: d.message || '缓存已清除', ok: d.success });
-      if (d.success) setCacheSize(0);
-    } catch {
-      setCacheMessage({ text: '清除失败', ok: false });
+export default function Settings() {
+  const { config, configure, go, items, edges, topics, error, ask, refresh } = useLibrary();
+  const { theme, setTheme } = useTheme();
+  const [busy, wait] = useState(false);
+  const [result, report] = useState('');
+  const change = async (op: 'offline' | 'reminder', enabled: boolean) => {
+    if (busy) return;
+    if (op === 'offline' && !enabled) {
+      const n = items.filter((a) => a.fetch_status === 'pending' || a.ai_status === 'pending').length;
+      if (
+        n &&
+        !(await ask({
+          title: '恢复联网？',
+          body: n + ' 篇收藏正在等待。恢复后会继续读取原文或执行已授权的模型请求。',
+          action: '恢复',
+        }))
+      )
+        return;
     }
-    setCacheLoading(false);
-  };
-
-  const handleRebuild = async () => {
-    if (!confirm('确定要重新构建前端？这需要2-3分钟。')) return;
-    setCacheLoading(true);
-    setCacheMessage(null);
+    wait(true);
     try {
-      const r = await fetch(`${API_BASE}/rebuild`, { method: 'POST', headers: authHeaders() });
-      const d = await r.json();
-      setCacheMessage({ text: d.message, ok: d.success });
-    } catch {
-      setCacheMessage({ text: '重建失败', ok: false });
+      configure(await api(op, { enabled }));
+      await refresh();
+    } catch (e) {
+      error(e);
+    } finally {
+      wait(false);
     }
-    setCacheLoading(false);
   };
-
-  const handleUpdateCheck = async () => {
-    setCheckingUpdate(true);
-    setUpdateInfo(null);
+  const document = async (mode: 'import' | 'export') => {
+    if (busy) return;
+    if (
+      !(await ask(
+        mode === 'export'
+          ? {
+              title: '导出本地备份？',
+              body: 'ZIP 包含未加密的正文、图片、想法和关联。请存到可信位置。模型配置和密钥不会导出。',
+              action: '选择位置',
+            }
+          : {
+              title: '从备份合并收藏？',
+              body: '请选择灵感迹导出的 ZIP。已有收藏不会被覆盖，相同的链接或记录会跳过。',
+              action: '选择备份',
+            }
+      ))
+    )
+      return;
+    wait(true);
+    report('');
     try {
-      const r = await fetch(`${API_BASE}/update-check`, { headers: authHeaders() });
-      const d = await r.json();
-      setUpdateInfo(d);
-    } catch {
-      setUpdateInfo({
-        ok: false,
-        current: versionInfo?.version || 'unknown',
-        latest: null,
-        has_update: false,
-        message: '网络错误，无法检查更新',
-      });
-    }
-    setCheckingUpdate(false);
-  };
-
-  // Config actions
-  const startEdit = (group: ConfigGroup) => {
-    const vals: Record<string, string> = {};
-    group.fields.forEach(f => {
-      // For password fields, DON'T prefill the masked "abcd****wxyz" placeholder
-      // — otherwise hitting "测试连接" without retyping sends the masked string
-      // as the api_key and upstream returns 401. Backend now merges empty/masked
-      // values with saved values automatically.
-      const v = (group._values?.[f.key] as string) || '';
-      vals[f.key] = f.type === 'password' ? '' : v;
-    });
-    setEditValues(vals);
-    setEditGroup(group.name);
-    setTestResult(null);
-  };
-
-  const cancelEdit = () => {
-    setEditGroup(null);
-    setEditValues({});
-    setTestResult(null);
-  };
-
-  const updateField = (key: string, value: string) => {
-    setEditValues(prev => ({ ...prev, [key]: value }));
-  };
-
-  const handleTest = async (groupName: string) => {
-    setTesting(true);
-    setTestResult(null);
-    try {
-      const r = await fetch(`${API_BASE}/config/${groupName}/test`, {
-        method: 'POST',
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(editValues),
-      });
-      const d = await r.json();
-      setTestResult({
-        ok: d.ok,
-        message: d.message || d.error,
-        latency_ms: d.latency_ms,
-      });
-    } catch {
-      setTestResult({ ok: false, message: '网络错误' });
-    }
-    setTesting(false);
-  };
-
-  const handleSave = async (groupName: string) => {
-    setSaving(true);
-    try {
-      const r = await fetch(`${API_BASE}/config/${groupName}`, {
-        method: 'PUT',
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(editValues),
-      });
-      const d = await r.json();
-      if (d.success) {
-        setEditGroup(null);
-        // Reload configs to get masked values
-        const r2 = await fetch(`${API_BASE}/config`, { headers: authHeaders() });
-        const d2 = await r2.json();
-        if (d2.groups) setConfigs(d2.groups);
-        setTestResult(null);
+      if (mode === 'export') {
+        const result = await api(mode);
+        if (result) report('已导出 ' + result.articles + ' 篇收藏、' + result.images + ' 张图片。');
       } else {
-        setTestResult({ ok: false, message: d.message || '保存失败：连通性测试未通过' });
+        const result = await api(mode);
+        if (result) {
+          await refresh();
+          report('已导入 ' + result.added + ' 篇，跳过 ' + result.skipped + ' 篇。');
+        }
       }
-    } catch {
-      setTestResult({ ok: false, message: '保存失败：网络错误' });
+    } catch (e) {
+      error(e);
+    } finally {
+      wait(false);
     }
-    setSaving(false);
   };
-
-  const maskValue = (val: string) => {
-    if (!val || val.length <= 8) return val ? '****' : '';
-    return val.slice(0, 4) + '****' + val.slice(-4);
-  };
-
-  const groupIcons: Record<string, React.ReactNode> = {
-    llm: <Zap className="w-5 h-5 text-amber-500" />,
-    embedding: <Cpu className="w-5 h-5 text-blue-500" />,
-    search: <Globe className="w-5 h-5 text-emerald-500" />,
-    proxy: <Shield className="w-5 h-5 text-cyan-600" />,
-    lark: <MessageSquare className="w-5 h-5 text-blue-600" />,
-    fetch_routing: <Route className="w-5 h-5 text-orange-500" />,
-  };
-
-  const groupLabels: Record<string, string> = {
-    llm: 'AI 对话模型',
-    embedding: '嵌入模型',
-    search: '联网搜索 (Tavily)',
-    proxy: '订阅代理',
-    lark: '飞书 Bot',
-    fetch_routing: '采集路由',
-  };
-
-  const groupDescs: Record<string, string> = {
-    llm: '用于文章摘要、灵感创作、标签生成等 AI 功能',
-    embedding: '用于语义搜索和知识图谱的向量化',
-    search: '用于 AI 助手联网搜索、做「库内 vs 库外」对比',
-    proxy: '导入 Clash/Mihomo 订阅，为指定平台提供稳定采集出口',
-    lark: '配置飞书自建应用，接收文本、链接、文件、图片和语音',
-    fetch_routing: '逐个平台选择服务器直连或订阅代理',
-  };
-
   return (
-    <div className="p-6 md:p-8 max-w-4xl mx-auto space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold text-[var(--foreground)]">系统管理</h1>
-        <p className="text-sm text-[var(--text-secondary)] mt-1">管理缓存、API 配置与系统状态</p>
+    <>
+      <Header title="设置" />
+      <div className="scroll settings">
+        <div className="local-info">
+          <HardDrive size={22} />
+          <div>
+            <b>保存在这台手机</b>
+            <p>
+              {items.length} 篇收藏 · {topics.length} 个主题 · {edges.length} 条关联
+            </p>
+          </div>
+        </div>
+        <h3 className="minor">网络与整理</h3>
+        <div className="action-list">
+          <Action
+            label="离线模式"
+            icon={CloudOff}
+            description="暂停网页读取和模型请求，本地功能照常使用"
+            end={
+              <Toggle
+                label="离线模式"
+                checked={config.offline}
+                onChange={(v) => change('offline', v)}
+                disabled={busy}
+              />
+            }
+          />
+          <Action
+            label="模型设置"
+            icon={Sparkles}
+            description={
+              config.base
+                ? config.model + (config.autoAi ? ' · 自动整理' : ' · 手动整理')
+                : '可选 · OpenAI 兼容接口'
+            }
+            onClick={() => go({ page: 'model' })}
+          />
+        </div>
+        <h3 className="minor">阅读与回顾</h3>
+        <div className="action-list">
+          <Action
+            label="每周回顾提醒"
+            description={
+              config.reminder && !config.notifications
+                ? '请在系统设置中允许通知'
+                : '每周日晚上 8 点左右提醒一次'
+            }
+            icon={Bell}
+            end={
+              <Toggle
+                label="每周回顾提醒"
+                checked={config.reminder}
+                onChange={(v) => change('reminder', v)}
+                disabled={busy}
+              />
+            }
+          />
+          <div className="theme-row">
+            <Palette size={20} />
+            <span>外观</span>
+            <Choice
+              label="外观"
+              value={theme}
+              set={(v) => setTheme(v as Theme)}
+              options={[
+                ['system', '跟随系统'],
+                ['light', '浅色'],
+                ['dark', '深色'],
+              ]}
+              stretch={false}
+            />
+          </div>
+        </div>
+        <h3 className="minor">本地数据</h3>
+        <div className="action-list">
+          <Action
+            label="导出备份"
+            icon={ArrowUpFromLine}
+            onClick={() => document('export')}
+            disabled={busy}
+          />
+          <Action
+            label="导入备份"
+            icon={ArrowDownToLine}
+            onClick={() => document('import')}
+            disabled={busy}
+          />
+        </div>
+        {busy ? (
+          <Loading text="正在处理" />
+        ) : (
+          result && (
+            <div className="result" role="status">
+              <Check size={16} />
+              {result}
+            </div>
+          )
+        )}
+        <p className="hint">卸载应用会清除本机收藏。换手机或卸载前，请先导出备份。</p>
+        <h3 className="minor">关于</h3>
+        <div className="action-list">
+          <Action
+            label="开源许可"
+            icon={FileText}
+            description={'灵感迹 ' + config.version + ' · 基于 Trove AI'}
+            onClick={() => go({ page: 'licenses' })}
+          />
+        </div>
       </div>
+    </>
+  );
+}
 
-      {/* === OSS / VERSION SECTION === */}
-      <div className="bg-[var(--bg-primary)] rounded-xl border border-[var(--border-color)] p-5">
-        <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4 mb-4">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-color)] flex items-center justify-center shrink-0">
-              <Github size={18} className="text-[var(--foreground)]" />
-            </div>
-            <div>
-              <h2 className="font-semibold text-[var(--foreground)]">开源与版本</h2>
-              <p className="text-sm text-[var(--text-secondary)] mt-1">
-                Trove AI 是开源私有化部署工具；这里显示当前部署版本和公开仓维护入口。
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap md:flex-nowrap gap-2 md:shrink-0">
-            <a
-              href={versionInfo?.repo || 'https://github.com/weaiw/trove-ai'}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-tertiary)] text-[var(--foreground)] whitespace-nowrap"
-            >
-              <Github size={14} />
-              GitHub
-              <ExternalLink size={12} className="text-[var(--text-tertiary)]" />
-            </a>
-            <a
-              href={versionInfo?.releases_url || 'https://github.com/weaiw/trove-ai/releases'}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-tertiary)] text-[var(--foreground)] whitespace-nowrap"
-            >
-              <GitBranch size={14} />
-              Changelog
-              <ExternalLink size={12} className="text-[var(--text-tertiary)]" />
-            </a>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
-          <div className="rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-color)] p-3">
-            <div className="text-xs text-[var(--text-tertiary)] mb-1">当前版本</div>
-            <div className="font-mono text-sm text-[var(--foreground)]">
-              v{versionInfo?.version || '—'}
-            </div>
-          </div>
-          <div className="rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-color)] p-3">
-            <div className="text-xs text-[var(--text-tertiary)] mb-1">Commit</div>
-            <div className="font-mono text-sm text-[var(--foreground)] truncate">
-              {versionInfo?.commit || '未内置'}
-            </div>
-          </div>
-          <div className="rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-color)] p-3">
-            <div className="text-xs text-[var(--text-tertiary)] mb-1">更新检查</div>
-            <div className="text-sm text-[var(--foreground)]">
-              {versionInfo?.update_check_enabled === false ? '已关闭' : '可用'}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            onClick={handleUpdateCheck}
-            disabled={checkingUpdate}
-            className="inline-flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white hover:opacity-90 disabled:opacity-50"
-          >
-            {checkingUpdate ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-            检查更新
-          </button>
-          {updateInfo && (
-            <div className={`text-xs px-3 py-2 rounded-lg border flex items-center gap-2 ${
-              updateInfo.has_update
-                ? 'bg-[var(--warning-light)] border-[var(--warning)] text-[var(--foreground)]'
-                : updateInfo.ok
-                  ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 text-green-800 dark:text-green-200'
-                  : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
-            }`}>
-              {updateInfo.has_update ? <AlertCircle size={14} /> : updateInfo.ok ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
-              <span>
-                {updateInfo.has_update
-                  ? `发现新版本 v${updateInfo.latest}`
-                  : updateInfo.ok
-                    ? `已是最新版本 v${updateInfo.current}`
-                    : updateInfo.message}
-              </span>
-              {updateInfo.has_update && updateInfo.release_url && (
-                <a
-                  href={updateInfo.release_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 underline"
-                >
-                  查看
-                  <ExternalLink size={11} />
-                </a>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* === CACHE SECTION === */}
-      <div className="bg-[var(--bg-primary)] rounded-xl border border-[var(--border-color)] p-5">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <HardDrive size={18} className="text-[var(--accent)]" />
-            <h2 className="font-semibold text-[var(--foreground)]">系统缓存</h2>
-          </div>
-          {cacheSize !== null && (
-            <span className="text-xs text-[var(--text-tertiary)] bg-[var(--bg-secondary)] px-2 py-1 rounded">
-              {cacheSize} MB
-            </span>
-          )}
-        </div>
-        <p className="text-sm text-[var(--text-secondary)] mb-4">管理 Next.js 构建缓存，解决页面更新不生效问题</p>
-
-        <div className="flex flex-wrap gap-3 mb-4">
-          <button
-            onClick={handleClearCache}
-            disabled={cacheLoading}
-            className="inline-flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
-          >
-            {cacheLoading ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
-            清除缓存
-          </button>
-          <button
-            onClick={handleRebuild}
-            disabled={cacheLoading}
-            className="inline-flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
-          >
-            <RefreshCw size={14} />
-            一键重建
-          </button>
-        </div>
-        {cacheMessage && (
-          <div className={`px-3 py-2 rounded-lg border flex items-start gap-2 text-xs ${
-            cacheMessage.ok
-              ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
-              : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
-          }`}>
-            {cacheMessage.ok
-              ? <CheckCircle2 size={14} className="text-[#34c759] mt-0.5 shrink-0" />
-              : <AlertCircle size={14} className="text-red-600 mt-0.5 shrink-0" />}
-            <span className={cacheMessage.ok ? 'text-green-800 dark:text-green-200' : 'text-red-800 dark:text-red-200'}>
-              {cacheMessage.text}
-            </span>
+export function Model() {
+  const { config, configure, ask, toast, back, refresh } = useLibrary();
+  const [base, setBase] = useState(config.base);
+  const [model, setModel] = useState(config.model);
+  const [key, secret] = useState('');
+  const [clearKey, noKey] = useState(false);
+  const [reveal, show] = useState(false);
+  const [autoAi, automatic] = useState(config.autoAi);
+  const [busy, wait] = useState('');
+  const [result, report] = useState('');
+  const [ok, success] = useState(false);
+  const apply = async (kind: 'saveModel' | 'testModel' | 'clearModel') => {
+    if (busy) return;
+    if (
+      kind === 'clearModel' &&
+      !(await ask({
+        title: '清除模型配置？',
+        body: '将删除地址、模型名和已存密钥，停止等待中的模型任务。已保存的摘要不会删除。',
+        action: '清除',
+        danger: true,
+      }))
+    )
+      return;
+    if (kind !== 'clearModel' && (!base.trim() || !model.trim())) {
+      success(false);
+      report('请填写接口地址和模型名称');
+      return;
+    }
+    if (
+      kind === 'saveModel' &&
+      autoAi &&
+      (!config.autoAi || config.base !== base) &&
+      !(await ask({
+        title: '允许自动整理新收藏？',
+        body: '有正文的新收藏会发送至你填写的接口。为建立关联，还会附上最多 10 篇旧收藏的标题、摘要和主题。不会自动上传图片。',
+        action: '允许并保存',
+      }))
+    )
+      return;
+    wait(kind);
+    report('');
+    try {
+      const args = {
+        base: base.trim(),
+        model: model.trim(),
+        key: clearKey ? '' : key.trim(),
+        clearKey,
+        autoAi,
+      };
+      if (kind === 'testModel') {
+        await api(kind, args);
+        report('连接成功，模型已响应。');
+        success(true);
+      } else {
+        configure(await api(kind, args));
+        secret('');
+        await refresh();
+        back();
+        toast(kind === 'saveModel' ? '模型设置已保存' : '模型配置已清除');
+      }
+    } catch (e) {
+      report(message(e));
+      success(false);
+    } finally {
+      wait('');
+    }
+  };
+  return (
+    <>
+      <Header title="模型设置" />
+      <div className="scroll model">
+        <p className="intro">按需启用摘要、要点和关联分析。手机直接访问你填写的 OpenAI 兼容接口。</p>
+        {config.offline && (
+          <div className="notice-line">
+            <WifiOff size={17} />
+            离线模式下只能保存配置。
           </div>
         )}
-      </div>
-
-      {/* === API CONFIG SECTION === */}
-      {loadError && (
-        <div className="p-4 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 text-sm flex items-center gap-2">
-          <AlertCircle className="w-4 h-4" />
-          加载配置失败：{loadError}
-        </div>
-      )}
-
-      {configs.map(group => {
-        const isEditing = editGroup === group.name;
-        return (
-          <div key={group.name} className="bg-[var(--bg-primary)] rounded-xl border border-[var(--border-color)] p-5">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                {groupIcons[group.name] || <Cog size={18} className="text-[var(--accent)]" />}
-                <h2 className="font-semibold text-[var(--foreground)]">{groupLabels[group.name] || group.name}</h2>
-              </div>
-              {!isEditing && (
-                <button
-                  onClick={() => startEdit(group)}
-                  className="inline-flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-tertiary)]"
-                >
-                  <Settings2 size={14} />
-                  编辑
-                </button>
-              )}
+        <div className="editor" onChange={() => report('')}>
+          <Field label="接口地址" info="Base URL">
+            <input
+              type="url"
+              placeholder="https://api.openai.com/v1"
+              value={base}
+              autoComplete="off"
+              spellCheck={false}
+              autoCapitalize="none"
+              onChange={(e) => setBase(e.target.value)}
+              maxLength={1200}
+            />
+          </Field>
+          <p className="hint">
+            使用 Chat Completions。外部地址需使用 HTTPS，也支持手机本机的 127.0.0.1 接口。
+          </p>
+          <Field label="模型名称">
+            <input
+              value={model}
+              autoComplete="off"
+              spellCheck={false}
+              autoCapitalize="none"
+              placeholder="填写服务提供的模型 ID"
+              onChange={(e) => setModel(e.target.value)}
+              maxLength={160}
+            />
+          </Field>
+          {!clearKey && (
+            <div className="secret">
+              <Field label="API 密钥">
+                <input
+                  type={reveal ? 'text' : 'password'}
+                  value={key}
+                  spellCheck={false}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  maxLength={4096}
+                  placeholder={config.hasKey ? '已保存，留空沿用原密钥' : '输入密钥'}
+                  onChange={(e) => secret(e.target.value)}
+                />
+              </Field>
+              <IconButton
+                label={reveal ? '隐藏密钥' : '显示密钥'}
+                icon={reveal ? EyeOff : Eye}
+                size={19}
+                onClick={() => show(!reveal)}
+              />
             </div>
-            <p className="text-sm text-[var(--text-secondary)] mb-4">{groupDescs[group.name] || ''}</p>
-
-            {!isEditing ? (
-              /* View mode */
-              <div className="border border-[var(--border-color)] rounded-lg p-4 bg-[var(--bg-secondary)] space-y-2">
-                {group.fields.map(field => {
-                  const val = (group._values?.[field.key] as string) || '';
-                  return (
-                    <div key={field.key} className="flex items-center justify-between text-sm">
-                      <span className="text-[var(--text-tertiary)]">{field.label}</span>
-                      <span className="text-[var(--foreground)] font-mono text-xs max-w-[300px] truncate">
-                        {field.type === 'password' && val ? maskValue(val) : (val || '—')}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              /* Edit mode */
-              <div className="space-y-4">
-                {group.fields.map(field => (
-                  <div key={field.key}>
-                    <label className="block text-sm font-medium text-[var(--foreground)] mb-1">
-                      {field.label}
-                      {field.required && <span className="text-red-500 ml-0.5">*</span>}
-                    </label>
-                    <div className="relative">
-                      {field.type === 'select' ? (
-                        <select
-                          value={editValues[field.key] || ''}
-                          onChange={e => updateField(field.key, e.target.value)}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                        >
-                          {field.options?.map(opt => (
-                            <option key={opt.value} value={opt.value}>{opt.label}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          type={field.type === 'password' && !showPasswords[field.key] ? 'password' : 'text'}
-                          value={editValues[field.key] || ''}
-                          onChange={e => updateField(field.key, e.target.value)}
-                          placeholder={field.type === 'password' ? '已保存，留空则保持当前值' : (field.placeholder || '')}
-                          className="w-full px-3 py-2 pr-10 text-sm rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                        />
-                      )}
-                      {field.type === 'password' && (
-                        <button
-                          type="button"
-                          onClick={() => setShowPasswords(p => ({ ...p, [field.key]: !p[field.key] }))}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] hover:text-[var(--foreground)]"
-                        >
-                          {showPasswords[field.key] ? <EyeOff size={16} /> : <Eye size={16} />}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-
-                {/* Test result */}
-                {testResult && (
-                  <div className={`px-3 py-2 rounded-lg border flex items-start gap-2 text-xs ${
-                    testResult.ok
-                      ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
-                      : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
-                  }`}>
-                    {testResult.ok
-                      ? <CheckCircle2 size={14} className="text-[#34c759] mt-0.5 shrink-0" />
-                      : <AlertCircle size={14} className="text-red-600 mt-0.5 shrink-0" />}
-                    <span className={testResult.ok ? 'text-green-800 dark:text-green-200' : 'text-red-800 dark:text-red-200'}>
-                      {testResult.message}
-                      {testResult.latency_ms ? ` (${testResult.latency_ms}ms)` : ''}
-                    </span>
-                  </div>
-                )}
-
-                {/* Action buttons */}
-                <div className="flex items-center gap-3 pt-2">
-                  <button
-                    onClick={() => handleTest(group.name)}
-                    disabled={testing || saving}
-                    className="inline-flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
-                  >
-                    {testing ? <Loader2 size={14} className="animate-spin" /> : <Activity size={14} />}
-                    测试连接
-                  </button>
-                  <button
-                    onClick={() => handleSave(group.name)}
-                    disabled={testing || saving || !testResult?.ok}
-                    className="inline-flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed"
-                  >
-                    {saving ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                    保存配置
-                  </button>
-                  <button
-                    onClick={cancelEdit}
-                    disabled={testing || saving}
-                    className="text-sm px-3 py-1.5 rounded-lg text-[var(--text-tertiary)] hover:text-[var(--foreground)] disabled:opacity-50"
-                  >
-                    取消
-                  </button>
-                </div>
-              </div>
-            )}
+          )}
+          <div className="toggle-line">
+            <span>接口无需密钥</span>
+            <Toggle
+              checked={clearKey}
+              label="接口无需密钥"
+              onChange={(v) => {
+                noKey(v);
+                report('');
+              }}
+            />
           </div>
-        );
-      })}
-
-      {!loadError && configs.length === 0 && (
-        <div className="text-center py-8 text-[var(--text-tertiary)] text-sm">
-          <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2" />
-          正在加载配置...
+          <div className="action-list">
+            <Action
+              label="自动整理新收藏"
+              description="新收藏有正文时发送给此模型。图片需要单独确认。"
+              icon={Sparkles}
+              end={<Toggle checked={autoAi} label="自动整理新收藏" onChange={automatic} />}
+            />
+          </div>
+          <div className="privacy">
+            <LockKeyhole size={15} />
+            <p>密钥保存在这台手机上，受 Android Keystore 保护。测试只发送一条简短消息。</p>
+          </div>
         </div>
-      )}
-
-      <div className="text-center text-xs text-[var(--text-tertiary)] py-4">
-        Trove AI v{versionInfo?.version || '1.4.2'}
+        {config.base && (
+          <button className="text-button danger" disabled={!!busy} onClick={() => apply('clearModel')}>
+            <Trash2 size={15} />
+            清除模型配置
+          </button>
+        )}
       </div>
-    </div>
+      <div className="fixed-footer">
+        {result && (
+          <div role="status" className={'result' + (ok ? '' : ' danger')}>
+            {ok && <ShieldCheck size={17} />}
+            {result}
+          </div>
+        )}
+        <div className="button-row">
+          <button className="quiet" disabled={!!busy || config.offline} onClick={() => apply('testModel')}>
+            {busy === 'testModel' ? (
+              <>
+                <LoaderCircle className="spin" size={16} />
+                测试中
+              </>
+            ) : (
+              '测试连接'
+            )}
+          </button>
+          <button className="primary" disabled={!!busy} onClick={() => apply('saveModel')}>
+            保存设置
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function Licenses() {
+  const [licenses, set] = useState('');
+  useEffect(() => {
+    api('licenses')
+      .then(set)
+      .catch((e) => set(message(e)));
+  }, []);
+  return (
+    <>
+      <Header title="开源许可" />
+      <div className="scroll licenses">{licenses ? <pre>{licenses}</pre> : <Loading />}</div>
+    </>
   );
 }

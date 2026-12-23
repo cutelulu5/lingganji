@@ -31,3 +31,27 @@ _archive/
 backend/app/static/obsidian-plugin/main.js
 backend/app/static/obsidian-plugin/manifest.json
 backend/app/static/obsidian-plugin/styles.css
+
+# 灵感迹 Android build and personal files
+.gradle/
+**/build/
+android/local.properties
+**/*.jks
+**/*.p12
+**/*.pfx
+**/*.key
+**/.ruff_cache/
+**/.pytest_cache/
+**/*.keystore
+**/keystore.properties
+**/*.apk
+**/*.aab
+**/*.apks
+**/.venv/
+**/__pycache__/
+**/*.sqlite*
+**/*.pyc
+frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
+**/.local-build/

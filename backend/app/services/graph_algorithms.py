@@ -3,9 +3,10 @@
 纯函数,不碰 DB。输入 nodes/edges(由 graph_insights.py 从 knowledge_edges 装载),
 输出社区划分、中心节点、Adamic-Adar 链接预测、知识缺口。
 
-依赖:networkx + python-louvain(import 名 `community`)。
+依赖:networkx（在 Android 上使用纯 Python Louvain 实现）。
 所有函数对空图/极小图安全返回,不抛异常。
 """
+
 from collections import Counter
 from typing import Dict, List, Tuple
 
@@ -19,6 +20,7 @@ def build_graph(nodes: List[dict], edges: List[dict]):
     重复/反向边权重取最大。
     """
     import networkx as nx
+
     G = nx.Graph()
     for n in nodes:
         G.add_node(n["id"], title=n.get("title") or "Untitled", tags=n.get("tags") or [])
@@ -54,25 +56,26 @@ def detect_communities(G, min_size: int = 2) -> List[dict]:
     """
     if G.number_of_nodes() < 3 or G.number_of_edges() < 1:
         return []
-    import community as community_louvain  # python-louvain
-    partition = community_louvain.best_partition(G, weight="weight", random_state=42)
-    buckets: Dict[int, List[str]] = {}
-    for node, cid in partition.items():
-        buckets.setdefault(cid, []).append(node)
+    # NetworkX implements Louvain without requiring a native NumPy wheel.
+    import networkx as nx
 
+    groups = nx.community.louvain_communities(G, weight="weight", seed=42)
+    buckets = {i: sorted(group) for i, group in enumerate(groups)}
     out = []
     for cid, members in buckets.items():
         if len(members) < min_size:
             continue
         # 社区内按度排序取代表标题
         members_sorted = sorted(members, key=lambda n: G.degree(n), reverse=True)
-        out.append({
-            "id": int(cid),
-            "label": _community_label(G, members),
-            "size": len(members),
-            "members": members_sorted,
-            "sample_titles": [G.nodes[n]["title"] for n in members_sorted[:4]],
-        })
+        out.append(
+            {
+                "id": int(cid),
+                "label": _community_label(G, members),
+                "size": len(members),
+                "members": members_sorted,
+                "sample_titles": [G.nodes[n]["title"] for n in members_sorted[:4]],
+            }
+        )
     out.sort(key=lambda c: c["size"], reverse=True)
     # 重新编号为 0..k-1,便于前端上色
     for i, c in enumerate(out):
@@ -91,17 +94,20 @@ def central_hubs(G, top_n: int = 8) -> List[dict]:
     for nid, wdeg in ranked[:top_n]:
         if raw_deg.get(nid, 0) == 0:
             continue
-        out.append({
-            "id": nid,
-            "title": G.nodes[nid]["title"],
-            "degree": raw_deg.get(nid, 0),
-            "weighted_degree": round(float(wdeg), 3),
-        })
+        out.append(
+            {
+                "id": nid,
+                "title": G.nodes[nid]["title"],
+                "degree": raw_deg.get(nid, 0),
+                "weighted_degree": round(float(wdeg), 3),
+            }
+        )
     return out
 
 
-def surprising_links(G, node_community: Dict[str, int], top_n: int = 8,
-                     min_score: float = 1.0) -> List[dict]:
+def surprising_links(
+    G, node_community: Dict[str, int], top_n: int = 8, min_score: float = 1.0
+) -> List[dict]:
     """Adamic-Adar 链接预测,找「意外连接」——共享很多邻居却没有直接边的文章对。
 
     这类对很可能高度相关但还没被连上,值得提示用户对照阅读。
@@ -111,6 +117,7 @@ def surprising_links(G, node_community: Dict[str, int], top_n: int = 8,
     if G.number_of_nodes() < 4 or G.number_of_edges() < 2:
         return []
     import networkx as nx
+
     try:
         scored: List[Tuple[str, str, float]] = []
         for u, v, p in nx.adamic_adar_index(G):  # 默认遍历所有非邻接对
@@ -123,12 +130,14 @@ def surprising_links(G, node_community: Dict[str, int], top_n: int = 8,
     for u, v, p in scored[:top_n]:
         cu = node_community.get(u)
         cv = node_community.get(v)
-        out.append({
-            "source": {"id": u, "title": G.nodes[u]["title"]},
-            "target": {"id": v, "title": G.nodes[v]["title"]},
-            "score": round(float(p), 3),
-            "cross_community": (cu is not None and cv is not None and cu != cv),
-        })
+        out.append(
+            {
+                "source": {"id": u, "title": G.nodes[u]["title"]},
+                "target": {"id": v, "title": G.nodes[v]["title"]},
+                "score": round(float(p), 3),
+                "cross_community": (cu is not None and cv is not None and cu != cv),
+            }
+        )
     return out
 
 
@@ -140,7 +149,8 @@ def knowledge_gaps(G, communities: List[dict]) -> dict:
             orphans.append({"id": nid, "title": G.nodes[nid]["title"]})
     small_topics = [
         {"label": c["label"], "size": c["size"], "sample_titles": c["sample_titles"]}
-        for c in communities if c["size"] <= 2
+        for c in communities
+        if c["size"] <= 2
     ]
     return {
         "orphans": orphans[:20],

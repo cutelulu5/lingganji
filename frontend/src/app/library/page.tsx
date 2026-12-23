@@ -1,744 +1,315 @@
-'use client';
-
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Search, X, LayoutGrid, Filter, Check, FolderOpen, ChevronRight,
-  PanelLeftClose, PanelLeft, Plus, Loader2, Trash2, Tag, Edit2,
-  FolderKanban, MoreHorizontal, GitMerge, Palette
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  ChevronRight,
+  Inbox,
+  ImagePlus,
+  Link2,
+  PenLine,
+  Search,
+  Share2,
+  SlidersHorizontal,
+  Star,
+  Archive,
+  RotateCcw,
+  ClipboardPaste,
+  CheckCheck,
 } from 'lucide-react';
-import { useSearchParams } from 'next/navigation';
+import { ArticleList } from '@/components/ArticleCard';
+import {
+  Action,
+  Choice,
+  Empty,
+  Finder,
+  Header,
+  IconButton,
+  Loading,
+  SelectRow,
+  Sheet,
+} from '@/components/Common';
+import { TrailArt } from '@/components/TrailArt';
 import { api } from '@/lib/api';
-import type { Article, Tag as TagType, TagWithCount, Folder, ArticleListResponse } from '@/lib/types';
-import ArticleCard from '@/components/ArticleCard';
-import AddContentModal from '@/components/AddContentModal';
+import { inLastWeek, sourceNames, useLibrary } from '@/lib/library';
 
-const SOURCE_OPTIONS = [
-  { value: '', label: '全部来源' },
-  { value: 'wechat', label: '微信公众号' },
-  { value: 'xhs', label: '小红书' },
-  { value: 'douyin', label: '抖音' },
-  { value: 'bilibili', label: 'B 站' },
-  { value: 'juejin', label: '掘金' },
-  { value: 'toutiao', label: '今日头条' },
-  { value: '36kr', label: '36 氪' },
-  { value: 'sspai', label: '少数派' },
-  { value: 'jianshu', label: '简书' },
-  { value: 'csdn', label: 'CSDN' },
-  { value: 'weibo', label: '微博' },
-  { value: 'douban', label: '豆瓣' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'spark', label: 'AI 生成' },
-  { value: 'upload', label: '文件上传' },
-  { value: 'note', label: '笔记' },
-  { value: 'other', label: '其他' },
-];
-
-const TAG_COLORS = [
-  '#007aff', '#5856d6', '#ff9500', '#34c759', '#ff3b30',
-  '#af52de', '#ff2d55', '#00c7be', '#007aff', '#ffcc00',
-];
-
-export default function LibraryPage() {
-  const searchParams = useSearchParams();
-  const [articles, setArticles] = useState<Article[]>([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [username, setUsername] = useState('');
-
-  const [search, setSearch] = useState('');
-  const [searchMode, setSearchMode] = useState<'semantic' | 'keyword'>('semantic');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [tagFilter, setTagFilter] = useState('');
-  const [folderFilter, setFolderFilter] = useState('');
-  const [sourceFilter, setSourceFilter] = useState('');
-
-  const [tags, setTags] = useState<TagWithCount[]>([]);
-  const [folders, setFolders] = useState<Folder[]>([]);
-
-  // Left panel state
-  const [showFolderPanel, setShowFolderPanel] = useState(true);
-  const [activeLeftTab, setActiveLeftTab] = useState<'folders' | 'tags'>('folders');
-
-  // Folder state
-  const [showNewFolder, setShowNewFolder] = useState(false);
-  const [newFolderName, setNewFolderName] = useState('');
-  const [creating, setCreating] = useState(false);
-  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
-  const [editingFolderName, setEditingFolderName] = useState('');
-
-  // Tag management state
-  const [tagSearch, setTagSearch] = useState('');
-  const [showNewTag, setShowNewTag] = useState(false);
-  const [newTagName, setNewTagName] = useState('');
-  const [newTagColor, setNewTagColor] = useState(TAG_COLORS[0]);
-  const [creatingTag, setCreatingTag] = useState(false);
-  const [editingTag, setEditingTag] = useState<string | null>(null);
-  const [editTagName, setEditTagName] = useState('');
-  const [editTagColor, setEditTagColor] = useState('');
-  const [savingTag, setSavingTag] = useState(false);
-  const [mergeFromTag, setMergeFromTag] = useState<string | null>(null);
-
-  // Article selection
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [moveToFolderId, setMoveToFolderId] = useState('');
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-  const [showFilters, setShowFilters] = useState(false);
-
-  // Apply URL search params
-  useEffect(() => {
-    const urlTag = searchParams.get('tag');
-    const urlSource = searchParams.get('source_platform');
-    const urlUsername = searchParams.get('username');
-    if (urlTag) { setTagFilter(urlTag); setShowFilters(true); } else { setTagFilter(''); }
-    if (urlSource) { setSourceFilter(urlSource); setShowFilters(true); } else { setSourceFilter(''); }
-    if (urlUsername) { setUsername(urlUsername); } else { setUsername(''); }
-  }, [searchParams]);
-
-  const showToast = (m: string, t: 'success' | 'error') => {
-    setToast({ message: m, type: t });
-    setTimeout(() => setToast(null), 3000);
-  };
-
-  const fetchArticles = useCallback(async () => {
-    setLoading(true); setError('');
-    try {
-      const params: any = { page, page_size: 24, sort: 'created_at' };
-      if (statusFilter) params.status = statusFilter;
-      if (tagFilter) params.tag = tagFilter;
-      if (folderFilter) params.folder_id = folderFilter;
-      if (sourceFilter) params.source_platform = sourceFilter;
-      if (search) { params.search = search; params.search_mode = searchMode; }
-      if (username) params.username = username;
-      const data = await api.getArticles(params) as ArticleListResponse;
-      setArticles(data.items); setTotal(data.total);
-    } catch (e: any) {
-      setError(e.message || '加载失败');
-    } finally { setLoading(false); }
-  }, [page, statusFilter, tagFilter, folderFilter, sourceFilter, search, searchMode, username]);
-
-  const fetchTags = async () => { try { setTags(await api.getTags()); } catch {} };
-  const fetchFolders = async () => { try { setFolders(await api.getFolders()); } catch {} };
-
-  const fetchArticlesRef = useRef(fetchArticles);
-  fetchArticlesRef.current = fetchArticles;
-
-  useEffect(() => { fetchArticles(); }, [fetchArticles]);
-  useEffect(() => { fetchTags(); fetchFolders(); }, []);
-
-  // Poll while any article is still processing. Two scenarios:
-  //   1) fetch_status === 'pending_agent' — waiting for local agent (mac may be off).
-  //      Longer cap because agent latency is unpredictable.
-  //   2) summary missing on a non-note article — AI background task in flight; usually fast.
-  // Cap total attempts (not per-render) so re-renders during polling don't extend it.
-  const pollAttemptsRef = useRef(0);
-  const pendingIdsRef = useRef<string>('');
-  useEffect(() => {
-    const agentPending = articles.some(a => a.fetch_status === 'pending_agent');
-    const summaryPending = articles.some(
-      a => !a.summary && a.content_type !== 'note' && a.fetch_status !== 'pending_agent' && a.fetch_status !== 'failed'
-    );
-    const pendingIds = articles
-      .filter(a =>
-        a.fetch_status === 'pending_agent' ||
-        (!a.summary && a.content_type !== 'note' && a.fetch_status !== 'failed')
-      )
-      .map(a => a.id)
-      .sort()
-      .join(',');
-    if (pendingIds !== pendingIdsRef.current) {
-      pendingIdsRef.current = pendingIds;
-      pollAttemptsRef.current = 0;
-    }
-    if (!pendingIds) return;
-    // Agent-pending: poll up to ~5min (60 × 5s). AI summary only: keep old ~32s.
-    const cap = agentPending ? 60 : 8;
-    const interval = agentPending ? 5000 : 4000;
-    if (pollAttemptsRef.current >= cap) return;
-    const t = setTimeout(() => {
-      pollAttemptsRef.current += 1;
-      fetchArticlesRef.current();
-    }, interval);
-    return () => clearTimeout(t);
-  }, [articles]);
-
-  // Debounced search via ref to avoid stale closure
-  useEffect(() => { const t = setTimeout(() => { setPage(1); fetchArticlesRef.current(); }, 300); return () => clearTimeout(t); }, [search]);
-  useEffect(() => { if (search) { setPage(1); fetchArticlesRef.current(); } }, [searchMode]);
-
-  const toggleSelect = (id: string) => {
-    const next = new Set(selectedIds);
-    next.has(id) ? next.delete(id) : next.add(id);
-    setSelectedIds(next);
-  };
-
-  const batchDelete = async () => {
-    if (!confirm(`确定删除选中的 ${selectedIds.size} 篇文章？`)) return;
-    for (const id of Array.from(selectedIds)) { try { await api.deleteArticle(id); } catch {} }
-    setSelectedIds(new Set()); showToast('批量删除完成', 'success'); fetchArticles();
-  };
-
-  const batchArchive = async () => {
-    for (const id of Array.from(selectedIds)) { try { await api.updateArticle(id, { status: 'archived' }); } catch {} }
-    setSelectedIds(new Set()); showToast('已归档', 'success'); fetchArticles();
-  };
-
-  const batchMoveToFolder = async (folderId: string) => {
-    const folderName = folders.find(f => f.id === folderId)?.name || '所选文件夹';
-    try {
-      await api.batchMoveArticles(Array.from(selectedIds), folderId);
-      setSelectedIds(new Set()); setMoveToFolderId('');
-      showToast(`已移动到「${folderName}」`, 'success'); fetchArticles();
-    } catch (e: any) { showToast(e.message || '移动失败', 'error'); }
-  };
-
-  // Folder CRUD
-  const createFolder = async () => {
-    if (!newFolderName.trim()) return;
-    setCreating(true);
-    try {
-      await api.createFolder(newFolderName.trim());
-      setNewFolderName(''); setShowNewFolder(false);
-      showToast('文件夹已创建', 'success'); fetchFolders();
-    } catch (e: any) { showToast(e.message || '创建失败', 'error'); }
-    finally { setCreating(false); }
-  };
-
-  const deleteFolder = async (id: string) => {
-    if (!confirm('确认删除该文件夹？文章将移至根目录。')) return;
-    try {
-      await api.deleteFolder(id);
-      if (folderFilter === id) setFolderFilter('');
-      showToast('文件夹已删除', 'success'); fetchFolders();
-    } catch (e: any) { showToast(e.message || '删除失败', 'error'); }
-  };
-
-  const startEditFolder = (f: Folder) => {
-    setEditingFolderId(f.id);
-    setEditingFolderName(f.name);
-  };
-
-  const cancelEditFolder = () => {
-    setEditingFolderId(null);
-    setEditingFolderName('');
-  };
-
-  const saveEditFolder = async () => {
-    if (!editingFolderId) return;
-    const name = editingFolderName.trim();
-    if (!name) { cancelEditFolder(); return; }
-    const original = folders.find(f => f.id === editingFolderId)?.name;
-    if (name === original) { cancelEditFolder(); return; }
-    try {
-      await api.updateFolder(editingFolderId, { name });
-      cancelEditFolder();
-      showToast('文件夹已重命名', 'success');
-      fetchFolders();
-    } catch (e: any) {
-      showToast(e.message || '重命名失败', 'error');
-    }
-  };
-
-  // Tag CRUD
-  const createTag = async () => {
-    if (!newTagName.trim()) return;
-    setCreatingTag(true);
-    try {
-      await api.createTag(newTagName.trim(), newTagColor);
-      setNewTagName(''); setShowNewTag(false); setNewTagColor(TAG_COLORS[0]);
-      showToast('标签已创建', 'success'); fetchTags();
-    } catch (e: any) { showToast(e.message || '创建失败', 'error'); }
-    finally { setCreatingTag(false); }
-  };
-
-  const updateTag = async (id: string) => {
-    if (!editTagName.trim()) return;
-    setSavingTag(true);
-    try {
-      await api.updateTag(id, { name: editTagName.trim(), color: editTagColor });
-      setEditingTag(null);
-      showToast('标签已更新', 'success'); fetchTags();
-    } catch (e: any) { showToast(e.message || '更新失败', 'error'); }
-    finally { setSavingTag(false); }
-  };
-
-  const deleteTag = async (id: string) => {
-    if (!confirm('确定删除该标签？')) return;
-    try {
-      await api.deleteTag(id);
-      if (tagFilter === id) setTagFilter('');
-      showToast('标签已删除', 'success'); fetchTags();
-    } catch (e: any) { showToast(e.message || '删除失败', 'error'); }
-  };
-
-  const mergeTag = async (fromId: string, toId: string) => {
-    if (!confirm('确认合并？源标签将被删除。')) return;
-    try {
-      await api.mergeTags(fromId, toId);
-      setMergeFromTag(null);
-      if (tagFilter === fromId) setTagFilter(toId);
-      showToast('标签已合并', 'success'); fetchTags();
-    } catch (e: any) { showToast(e.message || '合并失败', 'error'); }
-  };
-
-  const filteredTags = tags.filter(t => t.name.toLowerCase().includes(tagSearch.toLowerCase()));
-
-  const statusTabs = [
-    { value: '', label: '全部' },
-    { value: 'unread', label: '未读' },
-    { value: 'completed', label: '已读' },
-    { value: 'favorite', label: '⭐ 收藏' },
-    { value: 'archived', label: '已归档' },
-  ];
-
-  const selectedFolderName = folders.find(f => f.id === folderFilter)?.name;
-
+function Banner() {
+  const { items, capture, tab } = useLibrary();
+  const week = useMemo(() => items.filter((a) => inLastWeek(a.created_at)), [items]);
+  const interest = useMemo(() => {
+    const topics = new Map<string, number>();
+    for (const a of week) for (const t of a.tags) topics.set(t.name, (topics.get(t.name) || 0) + 1);
+    return [...topics]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map((t) => t[0])
+      .join('、');
+  }, [week]);
+  return (
+    <button
+      className={'banner ' + (!items.length ? 'welcome' : '')}
+      onClick={() => (items.length ? tab('review') : capture())}
+    >
+      <TrailArt />
+      {items.length ? (
+        <div className="banner-copy">
+          <span>近 7 天</span>
+          <h2>
+            收藏了 <b>{week.length}</b> 篇
+          </h2>
+          <span className="interest">
+            {interest ? '关注 ' + interest : week.length ? '看看本周的灵感' : '重温过去的收藏'}
+          </span>
+          <span className="banner-link">
+            查看回顾 <ArrowRight size={15} />
+          </span>
+        </div>
+      ) : (
+        <div className="banner-copy">
+          <h2>让灵感有迹可循</h2>
+          <span>从一篇收藏开始</span>
+          <span className="banner-add">
+            添加收藏 <ArrowUpRight size={14} />
+          </span>
+        </div>
+      )}
+    </button>
+  );
+}
+function FirstSteps() {
+  const { capture } = useLibrary();
+  const [show, explain] = useState(false);
   return (
     <>
-    <div className="flex h-[calc(100vh-0px)] max-w-7xl mx-auto">
-      {/* Toast */}
-      {toast && (
-        <div className={`fixed top-20 right-8 z-50 px-5 py-3 rounded-xl shadow-lg transition-all ${
-          toast.type === 'success' ? 'bg-[#34c759] text-white' : 'bg-[#ff3b30] text-white'
-        }`}>{toast.message}</div>
-      )}
-
-      {/* Left Panel: Folders + Tags (desktop) */}
-      <div className={`hidden md:block border-r border-[var(--border-color)] bg-[var(--bg-primary)] transition-all duration-200 ${
-        showFolderPanel ? 'w-60' : 'w-0 overflow-hidden border-r-0'
-      }`}>
-        <div className="p-3 h-full flex flex-col">
-          {/* Tab bar */}
-          <div className="flex mb-3 p-0.5 bg-[var(--bg-secondary)] rounded-lg">
-            <button
-              onClick={() => setActiveLeftTab('folders')}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-md transition-all ${
-                activeLeftTab === 'folders'
-                  ? 'bg-[var(--bg-primary)] text-[var(--accent)] shadow-sm'
-                  : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <FolderKanban size={13} /> 文件夹
-            </button>
-            <button
-              onClick={() => setActiveLeftTab('tags')}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded-md transition-all ${
-                activeLeftTab === 'tags'
-                  ? 'bg-[var(--bg-primary)] text-[var(--accent)] shadow-sm'
-                  : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Tag size={13} /> 标签
-            </button>
-          </div>
-
-          {/* Folders Tab */}
-          {activeLeftTab === 'folders' && (
-            <>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-semibold text-[var(--text-tertiary)] uppercase tracking-wider">全部文件夹</span>
-                <button onClick={() => setShowNewFolder(!showNewFolder)} className="p-1 rounded hover:bg-[var(--bg-secondary)] text-[var(--text-tertiary)] hover:text-[var(--accent)] transition-colors" title="新建文件夹">
-                  <Plus size={14} />
-                </button>
-              </div>
-
-              {showNewFolder && (
-                <div className="flex items-center gap-1 mb-2">
-                  <input type="text" value={newFolderName} onChange={e => setNewFolderName(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') createFolder(); if (e.key === 'Escape') { setShowNewFolder(false); setNewFolderName(''); } }}
-                    placeholder="文件夹名称..." autoFocus
-                    className="flex-1 px-2 py-1.5 bg-[var(--bg-secondary)] rounded text-xs outline-none focus:ring-2 focus:ring-[var(--accent)]/20" />
-                  <button onClick={createFolder} disabled={creating || !newFolderName.trim()} className="p-1 text-[var(--accent)] hover:bg-[var(--accent-light)] rounded disabled:opacity-40">
-                    {creating ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
-                  </button>
-                  <button onClick={() => { setShowNewFolder(false); setNewFolderName(''); }} className="p-1 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] rounded">
-                    <X size={12} />
-                  </button>
-                </div>
-              )}
-
-              <button onClick={() => setFolderFilter('')}
-                className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-sm transition-colors mb-0.5 ${
-                  !folderFilter ? 'bg-[var(--accent-light)] text-[var(--accent)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)]'
-                }`}>
-                <LayoutGrid size={14} /> <span className="truncate flex-1 text-left">全部文章</span>
-              </button>
-
-              <div className="flex-1 overflow-y-auto mt-1 space-y-0.5">
-                {folders.map(f => {
-                  const isEditing = editingFolderId === f.id;
-                  return (
-                    <div key={f.id} className="group relative">
-                      {isEditing ? (
-                        <div className="flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--bg-secondary)]">
-                          <FolderOpen size={14} style={{ color: f.color || 'var(--accent)' }} className="shrink-0" />
-                          <input
-                            autoFocus
-                            value={editingFolderName}
-                            onChange={e => setEditingFolderName(e.target.value)}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter') saveEditFolder();
-                              if (e.key === 'Escape') cancelEditFolder();
-                            }}
-                            onBlur={saveEditFolder}
-                            className="flex-1 min-w-0 bg-transparent text-sm outline-none text-[var(--text-primary)]"
-                          />
-                        </div>
-                      ) : (
-                        <>
-                          <button onClick={() => setFolderFilter(f.id)}
-                            className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-sm transition-colors pr-12 ${
-                              folderFilter === f.id ? 'bg-[var(--accent-light)] text-[var(--accent)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)]'
-                            }`}>
-                            <FolderOpen size={14} style={{ color: f.color || 'var(--accent)' }} />
-                            <span className="truncate flex-1 text-left">{f.name}</span>
-                            {folderFilter === f.id && <ChevronRight size={12} />}
-                          </button>
-                          <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <button onClick={() => startEditFolder(f)}
-                              className="p-1 rounded hover:bg-[var(--bg-tertiary)] text-[var(--text-tertiary)] hover:text-[var(--accent)]"
-                              title="重命名">
-                              <Edit2 size={11} />
-                            </button>
-                            <button onClick={() => deleteFolder(f.id)}
-                              className="p-1 rounded hover:bg-[var(--danger-light)] text-[var(--text-tertiary)] hover:text-[#ff3b30]"
-                              title="删除">
-                              <Trash2 size={11} />
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
-
-          {/* Tags Tab */}
-          {activeLeftTab === 'tags' && (
-            <>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-semibold text-[var(--text-tertiary)] uppercase tracking-wider">{tags.length} 个标签</span>
-                <button onClick={() => setShowNewTag(!showNewTag)} className="p-1 rounded hover:bg-[var(--bg-secondary)] text-[var(--text-tertiary)] hover:text-[var(--accent)] transition-colors" title="新建标签">
-                  <Plus size={14} />
-                </button>
-              </div>
-
-              {/* Tag search + new tag form */}
-              <div className="relative mb-2">
-                <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />
-                <input type="text" value={tagSearch} onChange={e => setTagSearch(e.target.value)}
-                  placeholder="搜索标签..." className="w-full pl-7 pr-3 py-1.5 bg-[var(--bg-secondary)] rounded text-xs outline-none focus:ring-1 focus:ring-[var(--accent)]/20" />
-              </div>
-
-              {showNewTag && (
-                <div className="mb-2 p-2 bg-[var(--bg-secondary)] rounded-lg space-y-2">
-                  <input type="text" value={newTagName} onChange={e => setNewTagName(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') createTag(); if (e.key === 'Escape') { setShowNewTag(false); setNewTagName(''); } }}
-                    placeholder="标签名称..." autoFocus className="w-full px-2 py-1.5 bg-[var(--bg-primary)] rounded text-xs outline-none" />
-                  <div className="flex gap-1 flex-wrap">
-                    {TAG_COLORS.map(c => (
-                      <button key={c} onClick={() => setNewTagColor(c)}
-                        className={`w-5 h-5 rounded-full border-2 transition-all ${newTagColor === c ? 'border-[var(--text-primary)] scale-110' : 'border-transparent'}`}
-                        style={{ backgroundColor: c }} />
-                    ))}
-                  </div>
-                  <div className="flex gap-1">
-                    <button onClick={createTag} disabled={creatingTag || !newTagName.trim()}
-                      className="flex-1 py-1 text-xs bg-[var(--accent)] text-white rounded hover:bg-[var(--accent-hover)] disabled:opacity-40">
-                      {creatingTag ? <Loader2 size={12} className="animate-spin mx-auto" /> : '创建'}
-                    </button>
-                    <button onClick={() => { setShowNewTag(false); setNewTagName(''); }}
-                      className="px-3 py-1 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)] rounded">取消</button>
-                  </div>
-                </div>
-              )}
-
-              <div className="flex-1 overflow-y-auto space-y-1">
-                {filteredTags.map(t => (
-                  <div key={t.id} className="group relative">
-                    {editingTag === t.id ? (
-                      <div className="p-2 bg-[var(--bg-secondary)] rounded-lg space-y-2">
-                        <input type="text" value={editTagName} onChange={e => setEditTagName(e.target.value)}
-                          onKeyDown={e => { if (e.key === 'Enter') updateTag(t.id); if (e.key === 'Escape') setEditingTag(null); }}
-                          autoFocus className="w-full px-2 py-1 bg-[var(--bg-primary)] rounded text-xs outline-none" />
-                        <div className="flex gap-1 flex-wrap">
-                          {TAG_COLORS.map(c => (
-                            <button key={c} onClick={() => setEditTagColor(c)}
-                              className={`w-5 h-5 rounded-full border-2 ${editTagColor === c ? 'border-[var(--text-primary)] scale-110' : 'border-transparent'}`}
-                              style={{ backgroundColor: c }} />
-                          ))}
-                        </div>
-                        <div className="flex gap-1">
-                          <button onClick={() => updateTag(t.id)} disabled={savingTag}
-                            className="flex-1 py-1 text-xs bg-[var(--accent)] text-white rounded disabled:opacity-40">
-                            {savingTag ? <Loader2 size={10} className="animate-spin mx-auto" /> : '保存'}
-                          </button>
-                          <button onClick={() => setEditingTag(null)} className="px-2 py-1 text-xs rounded hover:bg-[var(--bg-tertiary)]">取消</button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div
-                        onClick={() => {
-                          setTagFilter(tagFilter === t.name ? '' : t.name);
-                          if (activeLeftTab === 'tags') setShowFilters(true);
-                        }}
-                        className={`flex items-center gap-2 px-2 py-1.5 rounded-md text-sm cursor-pointer transition-colors pr-16 ${
-                          tagFilter === t.name
-                            ? 'bg-[var(--accent-light)] text-[var(--accent)] font-medium'
-                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)]'
-                        }`}>
-                        <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: t.color || '#007aff' }} />
-                        <span className="truncate flex-1">{t.name}</span>
-                        {t.article_count !== undefined && (
-                          <span className="text-[10px] text-[var(--text-tertiary)] bg-[var(--bg-tertiary)] px-1.5 py-0.5 rounded-full">{t.article_count}</span>
-                        )}
-                        {/* Hover actions */}
-                        <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                          {mergeFromTag === t.id ? (
-                            <>
-                              <span className="text-[10px] text-[var(--text-tertiary)]">合并到:</span>
-                              <select
-                                size={1}
-                                onChange={e => { if (e.target.value) mergeTag(t.id, e.target.value); setMergeFromTag(null); }}
-                                className="text-[10px] bg-[var(--bg-primary)] rounded border border-[var(--border-color)] px-1 py-0.5"
-                                onClick={e => e.stopPropagation()}
-                              >
-                                <option value="">选择...</option>
-                                {tags.filter(ot => ot.id !== t.id).map(ot => (
-                                  <option key={ot.id} value={ot.id}>{ot.name}</option>
-                                ))}
-                              </select>
-                              <button onClick={e => { e.stopPropagation(); setMergeFromTag(null); }} className="p-0.5 text-[var(--text-tertiary)]">
-                                <X size={10} />
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button onClick={e => { e.stopPropagation(); setEditingTag(t.id); setEditTagName(t.name); setEditTagColor(t.color || '#007aff'); }}
-                                className="p-0.5 rounded hover:bg-[var(--bg-tertiary)] text-[var(--text-tertiary)] hover:text-[var(--accent)]" title="编辑">
-                                <Edit2 size={10} />
-                              </button>
-                              <button onClick={e => { e.stopPropagation(); setMergeFromTag(t.id); }}
-                                className="p-0.5 rounded hover:bg-[var(--bg-tertiary)] text-[var(--text-tertiary)] hover:text-[var(--accent)]" title="合并">
-                                <GitMerge size={10} />
-                              </button>
-                              <button onClick={e => { e.stopPropagation(); deleteTag(t.id); }}
-                                className="p-0.5 rounded hover:bg-[var(--danger-light)] text-[var(--text-tertiary)] hover:text-[#ff3b30]" title="删除">
-                                <Trash2 size={10} />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ))}
-                {filteredTags.length === 0 && !showNewTag && (
-                  <div className="text-center py-8 text-[var(--text-tertiary)] text-xs">
-                    {tagSearch ? '无匹配标签' : '暂无标签'}
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </div>
+      <div className="section-line">
+        <h2>收下第一条灵感</h2>
       </div>
+      <div className="action-list first-steps">
+        <Action
+          icon={Link2}
+          label="粘贴链接"
+          description="微信公众号、小红书和其他网页"
+          onClick={() => capture({ mode: 'link' })}
+        />
+        <Action
+          icon={ImagePlus}
+          label="导入图片"
+          description="保存截图、图文笔记或照片"
+          onClick={() => capture({ mode: 'image' })}
+        />
+        <Action
+          icon={PenLine}
+          label="写一段随笔"
+          description="记下刚刚闪过的想法"
+          onClick={() => capture({ mode: 'note' })}
+        />
+      </div>
+      <button className="share-tip" onClick={() => explain(true)}>
+        <Share2 size={17} />
+        如何从微信和小红书收藏？
+        <ChevronRight size={15} />
+      </button>
+      {show && (
+        <Sheet title="从其他应用收藏" close={() => explain(false)}>
+          <div className="guide">
+            <h3>微信里的公众号文章</h3>
+            <p>打开文章，点右上角的更多菜单，选择「复制链接」。回到灵感迹，点「粘贴链接」。</p>
+            <h3>小红书里的图文笔记</h3>
+            <p>选择分享并复制链接。可以粘贴整段分享文案，灵感迹会从中找出网址。</p>
+            <h3>直接分享或保存截图</h3>
+            <p>
+              如果能打开系统分享菜单，直接选择「灵感迹」。网页需要登录或验证时，可以补充正文或从相册分享截图。
+            </p>
+          </div>
+          <button
+            className="primary full"
+            onClick={() => {
+              explain(false);
+              capture({ mode: 'link' });
+            }}
+          >
+            <ClipboardPaste size={17} />
+            粘贴链接
+          </button>
+        </Sheet>
+      )}
+    </>
+  );
+}
 
-      {/* Right: Main content */}
-      <div className="flex-1 min-w-0 p-4 md:p-6 overflow-y-auto">
-        {/* Mobile folder selector */}
-        <div className="md:hidden mb-4">
-          <select value={folderFilter} onChange={e => setFolderFilter(e.target.value)}
-            className="w-full px-3 py-2 bg-[var(--bg-primary)] border border-[var(--border-color)] rounded-lg text-sm outline-none text-[var(--text-primary)]">
-            <option value="">📁 全部文件夹</option>
-            {folders.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-          </select>
-        </div>
-
-        {/* Header */}
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between mb-6 gap-4">
-          <div className="flex items-center gap-3">
-            <button onClick={() => setShowFolderPanel(!showFolderPanel)}
-              className="hidden md:flex p-1.5 rounded-lg hover:bg-[var(--bg-secondary)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
-              title={showFolderPanel ? '收起面板' : '展开面板'}>
-              {showFolderPanel ? <PanelLeftClose size={18} /> : <PanelLeft size={18} />}
-            </button>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-bold text-[var(--text-primary)]">知识库</h1>
-                {selectedFolderName && (
-                  <span className="flex items-center gap-1 px-2 py-0.5 bg-[var(--accent-light)] text-[var(--accent)] text-xs font-medium rounded-full">
-                    <FolderOpen size={12} /> {selectedFolderName}
-                  </span>
-                )}
-                {tagFilter && (
-                  <span className="flex items-center gap-1 px-2 py-0.5 bg-[var(--accent-light)] text-[var(--accent)] text-xs font-medium rounded-full">
-                    <Tag size={12} /> {tagFilter}
-                  </span>
-                )}
-              </div>
-              <p className="text-sm text-[var(--text-tertiary)] mt-1">{total} 篇文章</p>
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <button onClick={() => setShowFilters(!showFilters)}
-              className="flex items-center gap-2 px-4 py-2 text-sm border border-[var(--border-color)] rounded-lg hover:bg-[var(--bg-secondary)] transition-colors">
-              <Filter size={16} /> 筛选
-            </button>
-          </div>
-        </div>
-
-        {/* Search & Filter Bar */}
-        <div className="bg-[var(--bg-primary)] rounded-xl p-4 mb-6 border border-[var(--border-color)] space-y-4">
-          <div className="relative">
-            <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />
-            <input type="text" value={search} onChange={e => setSearch(e.target.value)}
-              placeholder={searchMode === 'semantic' ? '语义搜索 — 按意思匹配内容...' : '关键词搜索 — 精确匹配标题或内容...'}
-              className="w-full pl-10 pr-20 py-2.5 bg-[var(--bg-secondary)] rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#007aff]/20 transition-all" />
-            <button
-              onClick={() => { setSearchMode(m => m === 'semantic' ? 'keyword' : 'semantic'); if (search) { setPage(1); } }}
-              className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-[11px] rounded-md font-medium transition-colors"
-              style={{
-                backgroundColor: searchMode === 'semantic' ? 'rgba(0,122,255,0.1)' : 'var(--bg-tertiary)',
-                color: searchMode === 'semantic' ? 'var(--accent)' : 'var(--text-tertiary)',
-              }}
-              title={searchMode === 'semantic' ? '点击切换为关键词搜索' : '点击切换为语义搜索'}
-            >
-              {searchMode === 'semantic' ? '🧠 语义' : '🔤 关键词'}
-            </button>
-          </div>
-
-          <div className="flex gap-1 p-1 bg-[var(--bg-secondary)] rounded-lg">
-            {statusTabs.map(tab => (
-              <button key={tab.value} onClick={() => { setStatusFilter(tab.value); setPage(1); }}
-                className={`flex-1 py-2 text-sm rounded-md transition-all ${
-                  statusFilter === tab.value ? 'bg-[var(--bg-primary)] text-[var(--accent)] shadow-sm font-medium' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}>{tab.label}</button>
-            ))}
-          </div>
-
-          {showFilters && (
-            <div className="flex flex-wrap gap-3 pt-2 border-t border-[var(--border-color)]">
-              <select value={tagFilter} onChange={e => { setTagFilter(e.target.value); setPage(1); }}
-                className="px-3 py-2 bg-[var(--bg-secondary)] rounded-lg text-sm outline-none text-[var(--text-primary)]">
-                <option value="">所有标签</option>
-                {tags.map(t => <option key={t.id} value={t.name}>{t.name}</option>)}
-              </select>
-              <select value={sourceFilter} onChange={e => { setSourceFilter(e.target.value); setPage(1); }}
-                className="px-3 py-2 bg-[var(--bg-secondary)] rounded-lg text-sm outline-none text-[var(--text-primary)]">
-                {SOURCE_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-              </select>
-              {(tagFilter || sourceFilter) && (
-                <button onClick={() => { setTagFilter(''); setSourceFilter(''); setPage(1); }}
-                  className="px-3 py-2 text-sm text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] rounded-lg transition-colors flex items-center gap-1">
-                  <X size={14} /> 清除筛选
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Batch Actions */}
-        {selectedIds.size > 0 && (
-          <div className="flex items-center gap-3 mb-4 p-3 bg-[var(--accent-light)] rounded-xl">
-            <span className="text-sm font-medium text-[var(--accent)]">已选 {selectedIds.size} 篇</span>
-            <button onClick={batchArchive} className="px-3 py-1.5 text-xs bg-[var(--bg-primary)] rounded-lg hover:shadow-sm">归档</button>
-            <div className="relative">
-              <button
-                onClick={() => setMoveToFolderId(moveToFolderId ? '' : '__open__')}
-                className="px-3 py-1.5 text-xs bg-[var(--accent)] text-white rounded-lg hover:bg-[var(--accent-hover)] flex items-center gap-1"
-              >
-                <FolderOpen size={13} /> 移动到
-              </button>
-              {moveToFolderId === '__open__' && (
-                <div className="absolute top-full mt-1 left-0 bg-[var(--bg-primary)] border border-[var(--border-color)] rounded-lg shadow-lg z-20 py-1 min-w-[160px] max-h-48 overflow-y-auto">
-                  <button
-                    onClick={() => { batchMoveToFolder(''); }}
-                    className="w-full text-left px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)]"
-                  >📁 根目录（无文件夹）</button>
-                  {folders.map(f => (
-                    <button
-                      key={f.id}
-                      onClick={() => batchMoveToFolder(f.id)}
-                      className="w-full text-left px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] flex items-center gap-1.5"
-                    >
-                      <FolderOpen size={12} style={{ color: f.color || 'var(--accent)' }} />
-                      {f.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <button onClick={batchDelete} className="px-3 py-1.5 text-xs bg-[#ff3b30] text-white rounded-lg hover:bg-[#e0352b]">删除</button>
-            <button onClick={() => setSelectedIds(new Set())} className="ml-auto text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]"><X size={16} /></button>
-          </div>
-        )}
-
-        {/* Article Grid */}
-        {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {Array.from({ length: 9 }).map((_, i) => (
-              <div key={i} className="bg-[var(--bg-primary)] rounded-xl p-5 border border-[var(--border-color)] animate-pulse">
-                <div className="h-5 bg-[var(--bg-secondary)] rounded w-3/4 mb-3" />
-                <div className="h-4 bg-[var(--bg-secondary)] rounded w-full mb-2" />
-                <div className="h-4 bg-[var(--bg-secondary)] rounded w-2/3 mb-3" />
-                <div className="flex gap-2 mb-3"><div className="h-5 bg-[var(--bg-secondary)] rounded-full w-16" /><div className="h-5 bg-[var(--bg-secondary)] rounded-full w-16" /></div>
-                <div className="h-3 bg-[var(--bg-secondary)] rounded w-1/2" />
-              </div>
-            ))}
-          </div>
-        ) : error ? (
-          <div className="text-center py-16">
-            <p className="text-[#ff3b30] mb-4">{error}</p>
-            <button onClick={fetchArticles} className="px-6 py-2 bg-[var(--accent)] text-white rounded-lg hover:bg-[var(--accent-hover)]">重试</button>
-          </div>
-        ) : articles.length === 0 ? (
-          <div className="text-center py-16">
-            <div className="w-20 h-20 mx-auto mb-4 rounded-2xl bg-[var(--bg-secondary)] flex items-center justify-center">
-              <LayoutGrid size={32} className="text-[var(--text-tertiary)]" />
-            </div>
-            <p className="text-[var(--text-secondary)] text-lg mb-2">{folderFilter ? `「${selectedFolderName}」文件夹为空` : '还没有文章'}</p>
-            <p className="text-[var(--text-tertiary)] text-sm">{folderFilter ? '在知识库中为文章分配到此文件夹' : '粘贴文章链接开始构建你的知识库'}</p>
-          </div>
+const filters = [
+  ['all', '全部', Inbox, '这里暂时没有收藏', '归档里的内容可以随时移回。'],
+  ['unread', '未读', BookOpen, '已经读完了', '新收藏的文章会出现在这里。'],
+  ['star', '星标', Star, '留住特别的那一篇', '点一下文章旁边的星星，就能在这里找到它。'],
+  ['read', '已读', CheckCheck, '还没有标为已读的内容', '在阅读页点「标为已读」后，就能在这里找到它。'],
+  ['archive', '归档', Archive, '没有已归档的收藏', '在阅读页的更多菜单里可以归档。'],
+] as const;
+export default function LibraryPage() {
+  const { items } = useLibrary();
+  const [status, setStatus] = useState('all');
+  const [source, setSource] = useState('all');
+  const [order, setOrder] = useState('recent');
+  const [show, toggle] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  const selected = filters.find((f) => f[0] === status)!;
+  const sources = [...new Set(items.map((a) => a.source_platform))];
+  const matches = items.filter(
+    (a) =>
+      (source === 'all' || a.source_platform === source) &&
+      (status === 'archive'
+        ? a.status === 'archived'
+        : status === 'star'
+          ? a.is_favorited
+          : a.status !== 'archived' &&
+            (status === 'all' ||
+              (status === 'unread' ? a.status !== 'completed' : a.status === 'completed')))
+  );
+  if (order === 'old') matches.reverse();
+  if (order === 'edited') matches.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  return (
+    <>
+      <Header main title="灵感迹" brand />
+      <div className="scroll home" ref={scroll}>
+        <Banner />
+        {!items.length ? (
+          <FirstSteps />
         ) : (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {articles.map(article => (
-                <div key={article.id} className="relative group">
-                  <div className="absolute top-3 left-3 z-10">
-                    <button onClick={(e) => { e.preventDefault(); toggleSelect(article.id); }}
-                      className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
-                        selectedIds.has(article.id) ? 'bg-[var(--accent)] border-[#007aff]' : 'border-[#aeaeb2] opacity-0 group-hover:opacity-100'
-                      }`}>
-                      {selectedIds.has(article.id) && <Check size={12} className="text-white" />}
-                    </button>
-                  </div>
-                  <ArticleCard article={article} />
-                </div>
+            <div className="section-line library-heading">
+              <h2>
+                我的收藏 <small>{matches.length}</small>
+              </h2>
+              <IconButton
+                label="筛选与排序"
+                className={source !== 'all' || order !== 'recent' ? 'selected' : ''}
+                icon={SlidersHorizontal}
+                size={19}
+                onClick={() => toggle(true)}
+              />
+            </div>
+            <div className="shelf-filters" role="group" aria-label="阅读状态">
+              {filters.map(([key, label]) => (
+                <button aria-pressed={key === status} key={key} onClick={() => setStatus(key)}>
+                  {label}
+                </button>
               ))}
             </div>
-            {total > 24 && (
-              <div className="flex justify-center items-center gap-2 mt-8">
-                <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
-                  className="px-4 py-2 text-sm rounded-lg disabled:opacity-30 hover:bg-[var(--bg-secondary)]">上一页</button>
-                {Array.from({ length: Math.min(5, Math.ceil(total / 24)) }, (_, i) => {
-                  const current = Math.max(1, page - 2) + i;
-                  if (current > Math.ceil(total / 24)) return null;
-                  return (<button key={current} onClick={() => setPage(current)}
-                    className={`w-9 h-9 text-sm rounded-lg ${page === current ? 'bg-[var(--accent)] text-white' : 'hover:bg-[var(--bg-secondary)]'}`}>{current}</button>);
-                })}
-                <button onClick={() => setPage(p => p + 1)} disabled={page >= Math.ceil(total / 24)}
-                  className="px-4 py-2 text-sm rounded-lg disabled:opacity-30 hover:bg-[var(--bg-secondary)]">下一页</button>
-              </div>
+            {source !== 'all' && (
+              <button className="text-button source-filter" onClick={() => setSource('all')}>
+                {sourceNames[source] || '其他网页'} <RotateCcw size={14} /> 清除筛选
+              </button>
+            )}
+            {matches.length ? (
+              <ArticleList items={matches} key={source + status} />
+            ) : (
+              <Empty
+                title={source === 'all' ? selected[3] : '没有匹配的收藏'}
+                icon={selected[2]}
+                text={source === 'all' ? selected[4] : '试试其他来源或阅读状态。'}
+              />
             )}
           </>
         )}
       </div>
-    </div>
-    <AddContentModal onSuccess={fetchArticles} />
+      {show && (
+        <Sheet
+          title="筛选与排序"
+          close={() => toggle(false)}
+          footer={
+            <button className="primary full" onClick={() => toggle(false)}>
+              查看 {matches.length} 篇
+            </button>
+          }
+        >
+          <h3 className="minor">排序方式</h3>
+          <Choice
+            label="排序方式"
+            value={order}
+            options={[
+              ['recent', '最新收藏'],
+              ['old', '最早收藏'],
+              ['edited', '最近更新'],
+            ]}
+            set={setOrder}
+          />
+          <h3 className="minor gap-before">内容来源</h3>
+          <SelectRow name="全部来源" active={source === 'all'} onSelect={() => setSource('all')} />
+          {sources.map((s) => (
+            <SelectRow
+              key={s}
+              name={sourceNames[s] || '其他网页'}
+              active={source === s}
+              onSelect={() => setSource(s)}
+            />
+          ))}
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+export function SearchPage() {
+  const { items, topics, go, error } = useLibrary();
+  const [q, setQ] = useState('');
+  const [found, results] = useState<string[]>([]);
+  const [loading, wait] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    if (!q.trim()) return;
+    wait(true);
+    const timeout = setTimeout(
+      () =>
+        api('search', { query: q.trim() })
+          .then((ids) => {
+            if (alive) results(ids);
+          })
+          .catch(error)
+          .finally(() => alive && wait(false)),
+      180
+    );
+    return () => {
+      alive = false;
+      clearTimeout(timeout);
+    };
+  }, [q, items]);
+  const matches = items.filter((a) => found.includes(a.id));
+  return (
+    <>
+      <Header title="搜索收藏" />
+      <div className="pad">
+        <Finder value={q} set={setQ} placeholder="搜索标题、正文、想法和标签" focus />
+      </div>
+      <div className="scroll">
+        {q.trim() ? (
+          loading ? (
+            <Loading text="搜索中" />
+          ) : matches.length ? (
+            <>
+              <h3 className="minor gap-before">找到 {matches.length} 篇</h3>
+              <ArticleList items={matches} key={q} />
+            </>
+          ) : (
+            <Empty icon={Search} title="没找到相关内容" text="换一个关键词或缩短搜索内容试试。" />
+          )
+        ) : topics.length ? (
+          <>
+            <h3 className="minor gap-before">常见主题</h3>
+            <div className="tags">
+              {topics.slice(0, 18).map(([tag]) => (
+                <button className="tag" key={tag} onClick={() => go({ page: 'tag', tag })}>
+                  <span>{tag}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <Empty
+            icon={Search}
+            title="在手机上查找收藏"
+            text="归档里的文章、自己写的想法和笔记也可以搜到。"
+          />
+        )}
+      </div>
     </>
   );
 }
