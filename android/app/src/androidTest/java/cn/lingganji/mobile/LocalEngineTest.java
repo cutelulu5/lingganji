@@ -522,7 +522,7 @@ public class LocalEngineTest {
         String content = article.getString("clean_content");
         assertTrue(content.startsWith("第0项$$\\alpha_{0}$$。"));
         assertTrue(content.contains("第235项$$\\alpha_{235}$$。"));
-        assertTrue(content.endsWith("$$\nx^16\n$$"));
+        assertTrue(content.endsWith("$$\nx^16\n$$\n\n〔配图未保存〕"));
         assertEquals(253 * 4, content.length() - content.replace("$", "").length());
         assertEquals(1, page.imageCalls);
         assertEquals("https://mp.weixin.qq.com/diagram.jpg", page.imageUrl);
@@ -552,7 +552,7 @@ public class LocalEngineTest {
         assertEquals(
                 article.getString("fetch_error"), "completed", article.getString("fetch_status"));
         assertEquals("最后一段", article.getString("title"));
-        assertTrue(article.getString("clean_content").endsWith("最后还有一幅图。🍃"));
+        assertTrue(article.getString("clean_content").endsWith("最后还有一幅图。🍃\n\n〔配图未保存〕"));
         assertEquals("https://mp.weixin.qq.com/end.jpg", exact.imageUrl);
         assertEquals("留给周末", article.getString("reflection"));
         assertEquals(url, article.getString("url"));

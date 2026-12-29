@@ -95,4 +95,5 @@ export function api<K extends keyof Outputs>(op: K, args: object = {}): Promise<
 export function message(e: unknown) {
   return e instanceof Error ? e.message : '操作未完成，请重试';
 }
+export const preferences = window.localStorage;
 export const media = (id: string) => '/media/' + encodeURIComponent(id);

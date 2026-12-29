@@ -204,6 +204,35 @@ public class BrowserCaptureTest {
     }
 
     @Test
+    public void wechatFiguresKeepTheirSlotsAndRepeatedOccurrences() throws Exception {
+        StringBuilder body = new StringBuilder("<div id='js_content'>");
+        for (int i = 0; i < 11; i++) {
+            body.append("<p>段落")
+                    .append(i)
+                    .append("</p><figure><span><img data-src='/")
+                    .append(i)
+                    .append(".png' src='/loading'></span></figure><p>图注")
+                    .append(i)
+                    .append("</p>");
+        }
+        body.append("<p>再看<img data-src='/0.png'>结尾</p></div>");
+        JSONObject clip = extract("https://mp.weixin.qq.com/s/fixture", body.toString());
+        String html = clip.getString("html");
+        JSONArray images = clip.getJSONArray("images");
+        assertEquals(11, images.length());
+        for (int i = 0; i < 11; i++) {
+            assertEquals(
+                    "https://mp.weixin.qq.com/" + i + ".png",
+                    images.getJSONObject(i).getString("url"));
+            int start = html.indexOf("<p>段落" + i + "</p>");
+            int image = html.indexOf("<img src=\"https://capture.invalid/" + i + "\">");
+            int caption = html.indexOf("<p>图注" + i + "</p>");
+            assertTrue(start >= 0 && start < image && image < caption);
+        }
+        assertTrue(html.contains("再看<img src=\"https://capture.invalid/0\">结尾"));
+    }
+
+    @Test
     public void mobileCarouselAndTextSurviveRealJpegStorage() throws Exception {
         Bitmap bitmap = Bitmap.createBitmap(120, 100, Bitmap.Config.ARGB_8888);
         bitmap.eraseColor(0xff115544);
@@ -233,6 +262,7 @@ public class BrowserCaptureTest {
         assertTrue(html.contains("作者乙"));
         assertTrue(html.contains("正文的最后一句话"));
         assertFalse(html.contains("赞同"));
+        assertTrue(html.contains("data-gallery"));
         assertEquals(1, clip.getJSONArray("images").length());
         BrowserCapture photos = new BrowserCapture(device, clip.getJSONArray("images"), () -> true);
         String path = root.getAbsolutePath();
@@ -279,6 +309,7 @@ public class BrowserCaptureTest {
         assertEquals("作者乙", article.getString("author"));
         assertEquals("completed", article.getString("fetch_status"));
         assertTrue(article.getString("clean_content").contains("正文的最后一句话"));
+        assertFalse(article.getString("clean_content").contains("![配图]"));
         assertTrue(
                 device.media
                         .asData(article.getJSONArray("images").getString(0))

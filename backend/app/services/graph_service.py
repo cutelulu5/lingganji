@@ -81,8 +81,15 @@ def _math_excerpt(match):
     return value if re.fullmatch(r"[\d. +/%=-]{1,40}", value) else "〔公式〕"
 
 
+def without_local_images(content):
+    # Catalog excerpts may end in the middle of a filename. Keep local file
+    # identifiers out of summaries, topic extraction and model requests.
+    return re.sub(r"!\[(配图|行内公式|独立公式)\]\(media/[a-z0-9.]{0,68}(?:\)|\Z)", " ", content)
+
+
 def text_only(content):
-    content = re.sub(r"\$\$(.*?)(?:\$\$|\Z)", _math_excerpt, content or "", flags=re.S)
+    content = without_local_images(content or "")
+    content = re.sub(r"\$\$(.*?)(?:\$\$|\Z)", _math_excerpt, content, flags=re.S)
     content = re.sub(r"!?\[([^\]]{0,300})\]\([^)]{0,1500}\)", r"\1", content)
     content = re.sub(r"https?://[^\s，。]*|[~_*>#\x60]+", "", content)
     return re.sub(r"\s+", " ", content).strip()

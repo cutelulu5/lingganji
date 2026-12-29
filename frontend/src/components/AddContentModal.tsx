@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, media } from '@/lib/api';
+import { editableContent } from '@/lib/articleImages';
 import { sanitizeTagText, useLibrary } from '@/lib/library';
 import type { ArticleDetail, Capture } from '@/lib/types';
 import { extractUrl, isPureUrl } from '@/lib/url';
@@ -59,7 +60,8 @@ export default function AddContentModal({
   );
   const [title, setTitle] = useState(edit?.title ?? (mode !== 'link' ? initial.title || '' : ''));
   const [author, setAuthor] = useState(edit?.author || '');
-  const [body, setBody] = useState(edit?.clean_content ?? (mode === 'link' ? '' : text));
+  const original = useMemo(() => edit && editableContent(edit), [edit]);
+  const [body, setBody] = useState(original?.text ?? (mode === 'link' ? '' : text));
   const [tags, setTags] = useState(edit?.manual_tags.join('，') || '');
   const [thought, setThought] = useState(edit?.reflection || '');
   const [images, setImages] = useState(edit?.images || initial.images || []);
@@ -145,11 +147,12 @@ export default function AddContentModal({
     const manual_tags = sanitizeTagText(tags);
     if (manual_tags.length > 12 || manual_tags.some((t) => t.length > 28))
       return toast('最多 12 个标签，每个不超过 28 字');
-    if (body.length > 240000) return toast('正文过长，请控制在 24 万字以内');
+    const content = original ? original.restore(body, images) : body;
+    if (content.length > 240000) return toast('正文过长，请控制在 24 万字以内');
     const draft = {
       title: title.trim() || suggested,
       author,
-      clean_content: body,
+      clean_content: content,
       manual_tags,
       reflection: thought,
       images,

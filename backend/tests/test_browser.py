@@ -14,7 +14,7 @@ SAVED = PIN + "?scene=share&share_code=fixture"
 DOCUMENT = """<title>观察笔记</title><meta name="author" content="示例作者">
 <article><p>用 **星标** 记下想法，下一次离线时也能找到。</p>
 <p>行内<span data-formula="a_1"></span>和 <a href="/more">资料</a>。</p>
-<img src="https://capture.invalid/0"><img src="https://capture.invalid/1">
+<img src="https://capture.invalid/0" data-gallery><img src="https://capture.invalid/1" data-gallery>
 </article>"""
 
 
@@ -87,6 +87,7 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("$$a_1$$", a["clean_content"])
         self.assertIn("https://www.zhihu.com/more", a["clean_content"])
         self.assertNotIn("capture.invalid", a["clean_content"])
+        self.assertNotIn("![配图]", a["clean_content"])
         self.assertEqual(len(a["images"]), 2)
         self.assertTrue(a["is_favorited"])
         self.assertEqual(a["status"], "completed")
@@ -129,6 +130,7 @@ class BrowserTests(unittest.TestCase):
             "<title>仅有标题</title>",
             "<article>请先登录</article>",
             "<article>安全验证</article>",
+            "<article>" + '<img src="https://capture.invalid/0">' * 40 + "安全验证</article>",
             '<article>入口<form><input value="secret"></form></article>',
             "<article>脚本<script>unsafe()</script></article>",
             "<article>403 Forbidden</article>",
@@ -179,6 +181,42 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(result["data"]["images"], 1)
         self.assertEqual(len(self.article()["images"]), 1)
         self.assertIn("下一次离线", self.article()["clean_content"])
+
+    def test_assisted_inline_images_reappear_in_place_independent_of_the_carousel(self):
+        self.save(fetch=False)
+        html = """<article><p>开头</p><figure><img src="https://capture.invalid/0"></figure>
+        <p>中间<img src="https://capture.invalid/1">后面<img src="https://capture.invalid/2"></p>
+        <p>结尾<img src="https://capture.invalid/0"></p>
+        <img src="https://capture.invalid/3" data-gallery></article>"""
+        first, third, gallery = (self.image(str(i), PIN) for i in (0, 2, 3))
+        self.pictures.image.side_effect = [first, "", third, gallery]
+        result = self.capture(html)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["data"]["missed"], 1)
+        self.assertEqual(self.pictures.image.call_count, 4)
+        self.device.isOffline.return_value = True
+        main.initialize(self.root)
+        article = self.article()
+        self.assertEqual(article["images"], [first, third, gallery])
+        self.assertEqual(
+            article["clean_content"],
+            f"开头\n\n![配图](media/{first})\n\n中间〔配图未保存〕后面![配图](media/{third})"
+            f"\n\n结尾![配图](media/{first})",
+        )
+
+    def test_partial_refresh_and_oversize_expansion_preserve_positioned_images(self):
+        self.save(fetch=False)
+        html = DOCUMENT.replace(" data-gallery", "")
+        self.assertTrue(self.capture(html)["ok"])
+        self.revision = self.browser()["data"]["revision"]
+        before = self.article()
+        self.pictures.image.side_effect = ["", self.image("1", PIN)]
+        self.assertFalse(self.capture(html)["ok"])
+        self.assertEqual(self.article(), before)
+        self.pictures.image.side_effect = self.image
+        long = "<article>" + "字" * 239960 + '<img src="https://capture.invalid/0"></article>'
+        self.assertFalse(self.capture(long)["ok"])
+        self.assertEqual(self.article(), before)
 
     def test_background_work_and_bridge_cannot_start_a_browser_import(self):
         self.id = self.call("save", url=SAVED)["id"]

@@ -420,7 +420,14 @@ class _ArticleSoup(BeautifulSoup):
 
 
 def _image_src(img):
-    return img.get("data-src") or img.get("data-original") or img.get("src")
+    return (
+        img.get("data-src")
+        or img.get("data-original")
+        or img.get("data-actualsrc")
+        or img.get("data-lazy-src")
+        or img.get("data-original-src")
+        or img.get("src")
+    )
 
 
 def _image_url(base, value):
@@ -430,36 +437,42 @@ def _image_url(base, value):
         return ""
 
 
-def _article_images(main, url, source, limit):
-    """Keep the pre-1.0.3 candidate order, including the lower priority decorations."""
-    images, placeholders, backgrounds = [], [], []
+def _article_images(main, url, source, limit, *, rendered=False, legacy=False):
+    """Deduplicate downloads, not the occurrences of a picture in the document."""
+    slots, placeholders, backgrounds = {}, [], []
 
-    def add(value):
-        link = _image_url(url, value)
-        if link and link not in images:
-            images.append(link)
-        return len(images) >= limit
+    def add(img):
+        link = _image_url(url, _image_src(img))
+        if not link or (len(slots) >= limit and link not in slots):
+            return
+        slot = slots.setdefault(link, len(slots))
+        if legacy:
+            return
+        if img.parent.name == "math":
+            img.parent["preview-slot"] = slot
+        elif not (rendered and img.has_attr("data-gallery")):
+            img["image-slot"] = slot
 
     for img in main.find_all("img"):
-        if str(img.get("width")) in ("0", "1"):
+        if str(img.get("width")) in ("0", "1") or img.find_parent(["pre", "code"]):
             continue
         classes = img.get("class", []) if source == "wechat" else []
         # A GIF background can be blank when saved as a still.
         if "__bg_gif" in classes:
-            backgrounds.append(_image_src(img))
+            backgrounds.append(img)
         elif "js_img_placeholder" in classes or "wx_img_placeholder" in classes:
-            placeholders.append(_image_src(img))
+            placeholders.append(img)
         elif source != "wechat" or img.get("data-type") != "svg":
-            if add(_image_src(img)):
-                return images
-    for value in placeholders:
-        if add(value):
-            return images
-    if not images:
-        for value in backgrounds:
-            if add(value):
-                break
-    return images
+            add(img)
+    # The old gallery collected decorations after real pictures. Only use them
+    # as a fallback now so a repeated placeholder cannot fill the reading page.
+    if not slots or legacy:
+        for img in placeholders:
+            add(img)
+    if not slots:
+        for img in backgrounds:
+            add(img)
+    return list(slots)
 
 
 def _equation_source(node, img):
@@ -520,6 +533,7 @@ def _extract_equations(main, url):
         else:
             # Image-only equations share the existing image limits. Bind the
             # slot to the actual saved JPEG only after the download succeeds.
+            math["preview-slot"] = -1
             math.append(img.extract())
         if node is not img or tex:
             node.decompose()
@@ -528,12 +542,30 @@ def _extract_equations(main, url):
 
 
 class _ArticleMarkdown(MarkdownConverter):
+    def convert_a(self, el, text, convert_as_inline):
+        # A linked thumbnail and caption may share one anchor. Keep the link
+        # on the text without nesting the reader's photo button inside it.
+        parts = re.split(r"(!\[配图\]\(image:\d{1,2}\))", text)
+        for i in range(0, len(parts), 2):
+            parts[i] = super().convert_a(el, parts[i], convert_as_inline)
+        return "".join(parts)
+
+    def convert_img(self, el, text, convert_as_inline):
+        # Never copy a remote URL or arbitrary alt text into the local Markdown.
+        slot = el.get("image-slot")
+        if not isinstance(slot, int):
+            return ""
+        value = f"![配图](image:{slot})"
+        if convert_as_inline or el.find_parent(["p", "li", "a", "strong", "b", "em", "i"]):
+            return value
+        return f"\n\n{value}\n\n"
+
     def convert_math(self, el, text, convert_as_inline):
         block = el.get("display") == "block" and not convert_as_inline
         if isinstance(el.get("preview-slot"), int):
             slot = el["preview-slot"]
             label = "独立公式" if block else "行内公式"
-            value = f"![{label}](formula:{slot})" if slot >= 0 else "〔公式图片未保存〕"
+            value = f"![{label}](image:{slot})" if slot >= 0 else "〔公式图片未保存〕"
             return f"\n\n{value}\n\n" if block else value
         tex = el.get("alttext")
         if not tex or el.find_parent(["code", "pre"]):
@@ -582,7 +614,7 @@ def parse_document(url, html, *, check_legacy_images=False, rendered=False):
         ):
             meta.pop("description", None)
     images, tags = [], []
-    image_limit = 12 if source == "xhs" or rendered else 8
+    image_limit = 12
     content = ""
     legacy_formula_images = []
 
@@ -651,6 +683,7 @@ def parse_document(url, html, *, check_legacy_images=False, rendered=False):
                 add_image(tag.get("content"))
         # The gallery already includes the cover. OG often repeats it at a different size.
         meta.pop("image", None)
+        plain = content
     else:
         if source == "wechat":
             title = _visible(soup.select_one("#activity-name")) or title
@@ -668,33 +701,22 @@ def parse_document(url, html, *, check_legacy_images=False, rendered=False):
             main = BeautifulSoup(str(root), "html.parser")
         else:
             main = BeautifulSoup(svc._extract_content(soup, source, meta), "html.parser")
-        previous = _article_images(main, url, source, image_limit) if check_legacy_images else []
+        # Only the first eight previews could have been collected before 1.0.3.
+        previous = _article_images(main, url, source, 8, legacy=True) if check_legacy_images else []
         equations, previews = _extract_equations(main, url)
-        images = _article_images(main, url, source, image_limit)
-        # WeChat often crops and re-encodes a leading figure for social sharing
-        # under a different URL. Keep the original lead rather than both copies.
-        lead = main.find("img")
-        has_lead = (
-            source == "wechat"
-            and equations
-            and lead
-            and images
-            and _image_url(url, _image_src(lead)) == images[0]
-            and not lead.find_parent("math")
-            and not lead.find_previous("math")
-            and not lead.find_previous(string=lambda s: s.strip())
-        )
-        if has_lead or _image_url(url, meta.get("image")) in previews:
+        images = _article_images(main, url, source, image_limit, rendered=rendered)
+        # A social share cover is not a figure in the article. It is often a
+        # re-encoded crop of a real figure, with a different URL.
+        if images or _image_url(url, meta.get("image")) in previews:
             meta.pop("image", None)
         legacy_formula_images = [
             link for link in previous if link in previews and link not in images
         ]
-        for img in main.find_all("img"):
-            if img.parent.name == "math":
-                link = _image_url(url, _image_src(img))
-                img.parent["preview-slot"] = images.index(link) if link in images else -1
-            img.decompose()
         for anchor in main.find_all("a"):
+            if anchor.find("img") and not _visible(anchor):
+                # Image-only links open the saved photo in the reader.
+                anchor.unwrap()
+                continue
             dest = anchor.get("href", "")
             try:
                 resolved = safe_url(urljoin(url, dest)) if dest else ""
@@ -710,12 +732,14 @@ def parse_document(url, html, *, check_legacy_images=False, rendered=False):
         content = _ArticleMarkdown(heading_style="ATX", bullets="-").convert_soup(main).strip()
         content = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", content)
         plain = _visible(main)
-        if (len(plain) < (1 if rendered else 18) and not equations) or (
+        if (len(plain) < (1 if rendered or images else 18) and not equations) or (
             source == "wechat" and not soup.select_one("#js_content, .rich_media_content, article")
         ):
             content = ""
     add_image(meta.get("image"))
-    marker = (title + " " + (content[:140] if len(content) < 500 else "")).lower()
+    # Links and picture placeholders must not push a short verification page
+    # past the challenge detection threshold.
+    marker = (title + " " + (plain[:140] if len(plain) < 500 else "")).lower()
     if rendered:
         if len(content) > 240000:
             raise ValueError("正文超过 24 万字，请分段复制保存")

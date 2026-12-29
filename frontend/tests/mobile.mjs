@@ -202,6 +202,8 @@ try {
       '行内代码 `$$code$$`',
       '~~~js\nconst x = "$$";\n~~~',
       '![行内公式](https://example.org/image.png)',
+      '![配图](https://example.org/remote.png)',
+      '![配图](media/' + 'a'.repeat(64) + '.jpg)',
       '$$\\includegraphics{https://example.org/image.png}$$',
     ].join('\n\n'),
     '几何'

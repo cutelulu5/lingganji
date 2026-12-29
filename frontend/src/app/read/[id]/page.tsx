@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -28,7 +28,8 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import { api, media } from '@/lib/api';
+import { preferences, api, media } from '@/lib/api';
+import { editableContent, photoLayout } from '@/lib/articleImages';
 import { copyText, dayLabel, otherEnd, REL_LABEL, statusNames, useLibrary } from '@/lib/library';
 import type { ArticleDetail, KnowledgeEdge, Relation } from '@/lib/types';
 import {
@@ -81,10 +82,16 @@ function Equation({ tex, block }: { tex: string; block: boolean }) {
   return <span className={block ? 'equation block' : 'equation'} ref={ref} />;
 }
 
-type BodyProps = { content: string; images: string[]; open: (url: string) => void };
+type BodyProps = {
+  content: string;
+  images: string[];
+  photos: string[];
+  view: (index: number) => void;
+  open: (url: string) => void;
+};
 
 const Body = memo(
-  function Body({ content, images, open }: BodyProps) {
+  function Body({ content, images, photos, view, open }: BodyProps) {
     // The original Markdown reader now opens links in an external browser.
     // Neither remote images nor untrusted HTML execute inside the app origin.
     return (
@@ -117,8 +124,18 @@ const Body = memo(
             ),
           img: ({ src, alt }) => {
             // Only locally stored JPEGs attached to this article can be rendered.
-            if (alt !== '行内公式' && alt !== '独立公式') return null;
             const name = images.find((file) => src === 'media/' + file);
+            if (alt === '配图') {
+              if (!name) return null;
+              const index = photos.indexOf(name);
+              if (index < 0) return null;
+              return (
+                <button className="article-photo" onClick={() => view(index)}>
+                  <img src={media(name)} alt={'配图 ' + (index + 1)} loading="lazy" />
+                </button>
+              );
+            }
+            if (alt !== '行内公式' && alt !== '独立公式') return null;
             if (!name) return <span>〔公式图片未保存〕</span>;
             return (
               <img
@@ -143,6 +160,7 @@ const Body = memo(
   (before, after) =>
     before.content === after.content &&
     before.open === after.open &&
+    before.view === after.view &&
     before.images.join() === after.images.join()
 );
 
@@ -322,16 +340,20 @@ export default function Reader({ id }: { id: string }) {
   const store = useLibrary();
   const { byId, connected, update, go, read, back, refresh, ask, error, toast, capture, config } = store;
   const [a, setArticle] = useState<ArticleDetail>();
+  const { photos, attachments } = useMemo(
+    () => (a ? photoLayout(a) : { photos: [], attachments: [] }),
+    [a]
+  );
   const [failed, setFailed] = useState(false);
   const [panel, show] = useState<Panel>('');
   const [photo, view] = useState(-1);
   const [editing, edit] = useState<KnowledgeEdge>();
-  const [scale, changeSize] = useState(() => localStorage.getItem('readerFont') || '17');
+  const [scale, changeSize] = useState(() => preferences.getItem('readerFont') || '17');
   const relations = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const progressBar = useRef<HTMLDivElement>(null);
   const positionKey = 'reader-position:' + id;
-  const [bookmark, resume] = useState(() => Number(localStorage.getItem(positionKey)) || 0);
+  const [bookmark, resume] = useState(() => Number(preferences.getItem(positionKey)) || 0);
   const track = () => {
     const el = viewport.current;
     if (!el || !progressBar.current) return;
@@ -340,8 +362,8 @@ export default function Reader({ id }: { id: string }) {
     progressBar.current.style.transform = 'scaleX(' + percent / 100 + ')';
     if (el.scrollTop > 60 && bookmark) resume(0);
     if (a?.status !== 'completed' && max > el.clientHeight * 0.65 && percent >= 6 && percent <= 96)
-      localStorage.setItem(positionKey, String(percent));
-    else if (max > 0) localStorage.removeItem(positionKey);
+      preferences.setItem(positionKey, String(percent));
+    else if (max > 0) preferences.removeItem(positionKey);
   };
   const continueReading = () => {
     const el = viewport.current;
@@ -410,11 +432,6 @@ export default function Reader({ id }: { id: string }) {
       </>
     );
   const hasText = !!a.clean_content;
-  const photos = a.images.filter(
-    (name) =>
-      !a.clean_content.includes('![行内公式](media/' + name + ')') &&
-      !a.clean_content.includes('![独立公式](media/' + name + ')')
-  );
   const archived = a.status === 'archived';
   const done = a.status === 'completed';
   const pending = a.fetch_status === 'pending' || a.ai_status === 'pending';
@@ -423,7 +440,7 @@ export default function Reader({ id }: { id: string }) {
     try {
       setArticle(await update(id, data));
       if (data.status === 'completed') {
-        localStorage.removeItem(positionKey);
+        preferences.removeItem(positionKey);
         resume(0);
       }
       close();
@@ -449,7 +466,7 @@ export default function Reader({ id }: { id: string }) {
       return;
     try {
       await api('delete', { id });
-      localStorage.removeItem(positionKey);
+      preferences.removeItem(positionKey);
       close();
       back();
       await refresh();
@@ -542,7 +559,9 @@ export default function Reader({ id }: { id: string }) {
           icon={Share2}
           onClick={() =>
             api('share', {
-              text: [a.title, a.url || a.clean_content.slice(0, 24000)].filter(Boolean).join('\n'),
+              text: [a.title, a.url || editableContent(a).text.slice(0, 24000)]
+                .filter(Boolean)
+                .join('\n'),
             }).catch(error)
           }
         />
@@ -664,10 +683,10 @@ export default function Reader({ id }: { id: string }) {
             <p>{a.reflection}</p>
           </button>
         )}
-        {!!photos.length && (
-          <div className={'photos' + (photos.length === 1 ? ' single' : '')}>
-            {photos.map((name, i) => (
-              <button key={name} onClick={() => view(i)}>
+        {!!attachments.length && (
+          <div className={'photos' + (attachments.length === 1 ? ' single' : '')}>
+            {attachments.map((name, i) => (
+              <button key={name} onClick={() => view(photos.indexOf(name))}>
                 <img src={media(name)} loading="lazy" alt={'已保存图片 ' + (i + 1)} />
               </button>
             ))}
@@ -675,7 +694,7 @@ export default function Reader({ id }: { id: string }) {
         )}
         {hasText && (
           <div className="markdown" style={{ fontSize: scale + 'px' }}>
-            <Body content={a.clean_content} images={a.images} open={open} />
+            <Body content={a.clean_content} images={a.images} photos={photos} view={view} open={open} />
           </div>
         )}
         {!hasText && !a.url && !a.images.length && (
@@ -786,7 +805,7 @@ export default function Reader({ id }: { id: string }) {
               label="复制正文"
               onClick={() => {
                 close();
-                copyText(store, a.clean_content);
+                copyText(store, editableContent(a).text);
               }}
             />
           )}
@@ -819,7 +838,7 @@ export default function Reader({ id }: { id: string }) {
             label="阅读字号"
             value={scale}
             set={(value) => {
-              localStorage.setItem('readerFont', value);
+              preferences.setItem('readerFont', value);
               changeSize(value);
             }}
             options={[

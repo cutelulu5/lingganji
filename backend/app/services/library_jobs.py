@@ -135,9 +135,17 @@ def _store_page(root, device, a, final_url, parsed, pictures=None):
 
     downloaded = {}
     obsolete = set()
-    # Only recheck previews eligible for the old eight-image gallery. A new
-    # save (or a subsequent refresh) never downloads the equation bitmaps.
-    for url in parsed["images"] + parsed["legacy_formula_images"]:
+
+    def candidates():
+        yield from parsed["images"]
+        if not assisted and downloaded:
+            # After the other figures have loaded, retry up to two isolated misses
+            # once. Don't double a failed batch or extend the browser's time budget.
+            missing = [url for url in parsed["images"] if url not in downloaded]
+            yield from missing[:2]
+        yield from parsed["legacy_formula_images"]
+
+    for url in candidates():
         if device.isOffline() and not assisted:
             return
         with data.connect(root) as db:
@@ -170,19 +178,34 @@ def _store_page(root, device, a, final_url, parsed, pictures=None):
             raise ValueError("未能读到正文，链接已保存")
         title = current["title"] if current["custom_title"] else parsed["title"] or current["title"]
         retained = [name for name in current["images"] if name not in obsolete]
-        images = data.clean_images(retained + list(downloaded.values()), root)
+        incoming = [downloaded[url] for url in parsed["images"] if url in downloaded]
+        images = data.clean_images(retained + incoming, root)
+        missed = sum(downloaded.get(url) not in images for url in parsed["images"])
+        if missed and any(
+            f"![配图](media/{name})" in current["clean_content"]
+            for name in retained
+            if name not in incoming
+        ):
+            # We cannot infer a missing picture's identity from its ordinal.
+            raise ValueError("部分配图读取失败，已保留原有正文和图片位置，可稍后重试")
 
-        def local_equation(match):
+        def local_image(match):
+            # Index the original candidates, not the compacted list of files.
+            # A missing download or an existing attachment must not shift later figures.
             slot = int(match[2])
             if slot < len(parsed["images"]):
                 name = downloaded.get(parsed["images"][slot])
                 if name in images:
                     return f"![{match[1]}](media/{name})"
-            return "〔公式图片未保存〕"
+            return "〔配图未保存〕" if match[1] == "配图" else "〔公式图片未保存〕"
 
         body = re.sub(
-            r"!\[(行内公式|独立公式)\]\(formula:(\d{1,2})\)", local_equation, parsed["content"]
+            r"!\[(配图|行内公式|独立公式)\]\(image:(\d{1,2})\)", local_image, parsed["content"]
         )
+        if len(body) > 240000:
+            # Local references are longer than their temporary slots. Do not
+            # truncate a reference or silently discard the article's ending.
+            raise ValueError("正文超过 24 万字，请分段复制保存")
         body = data.clean(body, 240000)
         tags = graph_service.extract_topics(title, body, parsed["tags"])
         use_ai = (
@@ -220,7 +243,6 @@ def _store_page(root, device, a, final_url, parsed, pictures=None):
             if not pictures.active() or device.isOffline():
                 raise ValueError("已停止保存，原收藏未更改")
             saved = {name for name in downloaded.values() if name in images}
-            missed = sum(downloaded.get(link) not in images for link in parsed["images"])
             return {"images": len(saved), "missed": missed, "length": len(body)}
 
 

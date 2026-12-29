@@ -125,7 +125,7 @@ class ParserTests(unittest.TestCase):
             parsed["content"],
             "取底边$$b_1$$，高为$$h$$。\n\n$$\n"
             r"\displaystyle A = \frac{b_1 h}{2}"
-            "\n$$\n\n再看下方示意图，比较两种计算方法。",
+            "\n$$\n\n再看下方示意图，比较两种计算方法。\n\n![配图](image:0)",
         )
 
     def test_wechat_leading_figure_takes_priority_over_separate_share_cover(self):
@@ -145,12 +145,16 @@ class ParserTests(unittest.TestCase):
         body = "".join(
             f'<span data-formula="x_{n % 4}"><img data-src="/{n}.png"></span>' for n in range(253)
         )
-        figures = "".join(f'<img src="/plot-{n}.jpg">' for n in range(11))
+        figures = "".join(f'<img src="/plot-{n}.jpg">' for n in range(14))
         html = f'<div id="js_content"><p>{body}</p>{figures}</div>'
         parsed = parse_document(MP, html, check_legacy_images=True)
-        self.assertEqual(parsed["content"], " ".join(f"$$x_{n % 4}$$" for n in range(253)))
         self.assertEqual(
-            parsed["images"], [f"https://mp.weixin.qq.com/plot-{n}.jpg" for n in range(8)]
+            parsed["content"].split("\n\n"),
+            [" ".join(f"$$x_{n % 4}$$" for n in range(253))]
+            + [f"![配图](image:{n})" for n in range(12)],
+        )
+        self.assertEqual(
+            parsed["images"], [f"https://mp.weixin.qq.com/plot-{n}.jpg" for n in range(12)]
         )
         self.assertEqual(
             parsed["legacy_formula_images"],
@@ -202,11 +206,35 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(a["author"], "森林书店")
         self.assertIn("## 准备", a["content"])
         self.assertIn("https://mp.weixin.qq.com/plan", a["content"])
-        self.assertEqual(
-            a["images"], ["https://img.example.org/leaf.jpg", "https://img.example.org/cover.jpg"]
-        )
+        self.assertEqual(a["images"], ["https://img.example.org/leaf.jpg"])
+        self.assertIn("![配图](image:0)\n\n说明", a["content"])
         self.assertNotRegex(a["content"], "相关推荐|javascript|脚本|评论|示例文章")
         self.assertEqual(a["fetch_status"], "completed")
+
+    def test_short_article_linked_figure_caption_table_and_repeated_image(self):
+        html = """<article><p>开头</p><figure><a href="/large">
+        <img src="blank" data-original="/a" alt="](https://other.example)">
+        </a><figcaption>图注</figcaption></figure>
+        <table><tr><th>名称</th></tr><tr><td>左<img data-lazy-src="/b">右</td></tr></table>
+        <p>再看<img src="/a">最后</p><img width="1" src="/a">
+        <img image-slot="1" src="javascript:void(0)"></article>"""
+        parsed = parse_document("https://example.org/news", html)
+        self.assertEqual(parsed["images"], ["https://example.org/a", "https://example.org/b"])
+        self.assertEqual(parsed["fetch_status"], "completed")
+        self.assertTrue(parsed["content"].startswith("开头\n\n![配图](image:0)\n\n图注"))
+        self.assertIn("| 左![配图](image:1)右 |", parsed["content"])
+        self.assertTrue(parsed["content"].endswith("再看![配图](image:0)最后"))
+        self.assertEqual(parsed["content"].count("![配图]"), 3)
+        self.assertNotIn("https://", parsed["content"])
+
+    def test_linked_caption_is_clickable_separately_from_photo(self):
+        html = """<article><p>之前</p><a href="/story"><img data-original-src="/photo">
+        图一</a><p>之后</p></article>"""
+        parsed = parse_document("https://example.org/news", html)
+        self.assertEqual(parsed["images"], ["https://example.org/photo"])
+        self.assertIn("![配图](image:0)", parsed["content"])
+        self.assertIn("[图一](https://example.org/story)", parsed["content"])
+        self.assertNotIn("[![配图]", parsed["content"])
 
     def test_wechat_after_large_script_and_style(self):
         padding = (
@@ -499,6 +527,136 @@ class LibraryTests(unittest.TestCase):
     def step(self):
         return main.step(self.root, self.device)
 
+    def test_eleven_wechat_figures_on_first_save_refresh_and_offline_restore(self):
+        parts = [
+            f'<p>段落{i}。</p><figure><span leaf=""><img class="rich_pages wxw-img" '
+            f'data-src="//img.example.org/{i}.png" src="/loading"></span></figure>'
+            f"<p><strong>图注{i}。</strong></p>"
+            for i in range(11)
+        ]
+        html = (
+            '<meta property="og:image" content="/share.jpg"><div id="js_content"><section>'
+            + "".join(parts)
+            + "<p>最后一段。</p></section></div>"
+        )
+        urls = [f"https://img.example.org/{i}.png" for i in range(11)]
+        files = [self.device.image(url, MP) for url in urls]
+        expected = (
+            "".join(
+                f"段落{i}。\n\n![配图](media/{name})\n\n**图注{i}。**\n\n"
+                for i, name in enumerate(files)
+            )
+            + "最后一段。"
+        )
+        self.device.pages[MP] = {"url": MP, "html": html}
+        self.device.calls.clear()
+        fresh = self.save(url=MP)
+        self.assertTrue(self.step())
+        self.assertEqual(self.get(fresh)["clean_content"], expected)
+        self.assertEqual(self.get(fresh)["images"], files)
+        self.assertEqual([c[1] for c in self.device.calls if c[0] == "image"], urls)
+
+        # A previously saved article contains an unpositioned gallery and a manual attachment.
+        manual = self.device.image("https://img.example.org/mine.png", MP)
+        url = MP + "-old"
+        self.device.pages[url] = {"url": url, "html": html}
+        aid = self.save(
+            url=url,
+            clean_content="旧版纯文字",
+            images=[manual, *files[:8]],
+            manual_tags=["收藏夹"],
+            reflection="保留想法",
+        )
+        self.call("update", id=aid, data={"is_favorited": True})
+        for _ in range(2):
+            self.call("job", id=aid, action="fetch")
+            self.assertTrue(self.step())
+            self.assertEqual(self.get(aid)["images"], [manual, *files])
+            self.assertEqual(self.get(aid)["clean_content"], expected)
+        self.device.offline = True
+        main.initialize(self.root)
+        self.assertEqual(self.get(aid)["clean_content"], expected)
+        path = Path(self.root) / "pictures.zip"
+        self.assertEqual(backup.export_bundle(self.root, path), {"articles": 2, "images": 12})
+        with tempfile.TemporaryDirectory() as output:
+            main.initialize(output)
+            self.assertEqual(backup.import_bundle(output, path)["added"], 2)
+            with db.connect(output) as c:
+                article = db.get_article(c, aid)
+                self.assertEqual(article["clean_content"], expected)
+                self.assertEqual(article["images"], [manual, *files])
+                self.assertTrue(article["is_favorited"])
+                self.assertEqual(article["manual_tags"], ["收藏夹"])
+                self.assertEqual(article["reflection"], "保留想法")
+
+    def test_missing_or_duplicate_download_never_shifts_another_figure(self):
+        html = """<div id="js_content"><p>第一段<img src="/one"></p>
+        <p>第二段<img src="/fail"></p><p>第三段<img src="/three"></p>
+        <p>再看<img src="/one">同一张<img src="/alias"></p></div>"""
+        self.device.pages[MP] = {"url": MP, "html": html}
+        store = self.device.image
+
+        def download(link, ref):
+            if link.endswith("/fail"):
+                return ""
+            return store(link.replace("/alias", "/one"), ref)
+
+        self.device.image = download
+        aid = self.save(url=MP)
+        self.assertTrue(self.step())
+        article = self.get(aid)
+        first, third = article["images"]
+        self.assertEqual(
+            article["clean_content"],
+            f"第一段![配图](media/{first})\n\n第二段〔配图未保存〕\n\n"
+            f"第三段![配图](media/{third})\n\n再看![配图](media/{first})同一张![配图](media/{first})",
+        )
+
+    def test_local_figure_filenames_are_not_prose_or_sent_to_the_model(self):
+        self.device.configured = True
+        image = self.device.image("https://example.org/private", "")
+        text = "段落" * 120
+        body = text + f"\n\n![配图](media/{image})\n\n结束。"
+        aid = self.save(title="示例", clean_content=body, images=[image])
+        self.assertEqual(self.get(aid)["word_count"], len(text) + 2)
+        self.assertNotIn("media/", self.call("snapshot")["items"][0]["summary"])
+        self.assertEqual(graph_service.text_only(body[:265]), text)
+        self.device.reply = '{"summary":"已整理"}'
+        self.call("job", id=aid, action="ai")
+        self.assertTrue(self.step())
+        self.assertEqual(self.device.calls[-1][0], "chat")
+        self.assertNotIn(image, db.dumps(self.device.calls[-1]))
+        self.assertEqual(self.get(aid)["clean_content"], body)
+
+    def test_retry_keeps_source_order_and_refresh_does_not_detach_saved_figures(self):
+        html = '<div id="js_content"><p>甲<img src="/a"></p><p>乙<img src="/b"></p></div>'
+        self.device.pages[MP] = {"url": MP, "html": html}
+        store = self.device.image
+        attempts = []
+
+        def download(link, ref):
+            attempts.append(link[-1])
+            if link.endswith("/a") and attempts.count("a") != 2:
+                return ""
+            return store(link, ref)
+
+        self.device.image = download
+        aid = self.save(url=MP)
+        self.assertTrue(self.step())
+        saved = self.get(aid)
+        self.assertEqual(attempts, ["a", "b", "a"])
+        first, second = saved["images"]
+        self.assertEqual(
+            saved["clean_content"], f"甲![配图](media/{first})\n\n乙![配图](media/{second})"
+        )
+        self.call("job", id=aid, action="fetch")
+        self.assertTrue(self.step())
+        refreshed = self.get(aid)
+        self.assertEqual(attempts, ["a", "b", "a"] * 2)
+        self.assertIn("已保留", refreshed["fetch_error"])
+        self.assertEqual(refreshed["images"], saved["images"])
+        self.assertEqual(refreshed["clean_content"], saved["clean_content"])
+
     def test_equations_offline_restore_and_no_new_preview_downloads(self):
         self.device.pages[MP] = {"url": MP, "html": MATH_HTML}
         aid = self.save(url=MP)
@@ -509,7 +667,12 @@ class LibraryTests(unittest.TestCase):
         self.device.offline = True
         main.initialize(self.root)
         body = self.get(aid)["clean_content"]
-        self.assertEqual(body, parse_document(MP, MATH_HTML)["content"])
+        self.assertEqual(
+            body,
+            parse_document(MP, MATH_HTML)["content"].replace(
+                "image:0", "media/" + self.get(aid)["images"][0]
+            ),
+        )
         path = Path(self.root) / "math.zip"
         self.assertEqual(backup.export_bundle(self.root, path), {"articles": 1, "images": 1})
         with tempfile.TemporaryDirectory() as output:
@@ -569,8 +732,8 @@ class LibraryTests(unittest.TestCase):
         self.assertIn(f"起点![行内公式](media/{inline})终点", article["clean_content"])
         self.assertIn(f"![独立公式](media/{block})", article["clean_content"])
         self.assertIn("〔公式图片未保存〕", article["clean_content"])
-        self.assertNotIn(figure, article["clean_content"])
-        self.assertNotIn("formula:", article["clean_content"])
+        self.assertTrue(article["clean_content"].endswith(f"![配图](media/{figure})"))
+        self.assertNotIn("image:", article["clean_content"])
 
     def test_legacy_image_only_article_and_unavailable_preview(self):
         stale = self.device.image("https://mp.weixin.qq.com/inline.png", MP)
@@ -584,7 +747,12 @@ class LibraryTests(unittest.TestCase):
         article = self.get(aid)
         self.assertNotIn(stale, article["images"])
         self.assertIn(unverified, article["images"])
-        self.assertEqual(article["clean_content"], parse_document(MP, MATH_HTML)["content"])
+        self.assertEqual(
+            article["clean_content"],
+            parse_document(MP, MATH_HTML)["content"].replace(
+                "image:0", "media/" + article["images"][-1]
+            ),
+        )
 
     def test_durable_offline_and_recovery(self):
         self.device.offline = True
@@ -604,7 +772,8 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(a["author"], "森林书店")
         self.assertEqual(a["ai_status"], "none")
         self.assertTrue(a["word_count"] > 20)
-        self.assertEqual(len(a["images"]), 2)
+        self.assertEqual(len(a["images"]), 1)
+        self.assertIn(f"![配图](media/{a['images'][0]})", a["clean_content"])
         self.assertNotIn("chat", [c[0] for c in self.device.calls])
 
     def test_duplicate_never_replaces_original(self):

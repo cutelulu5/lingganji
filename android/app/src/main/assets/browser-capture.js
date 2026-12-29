@@ -243,10 +243,10 @@
     ])?.innerText || document.querySelector('meta[name=author]')?.content
   );
   const images = [],
-    seen = new Set();
+    slots = new Map();
   let encoded = 0,
     extra = false;
-  const photo = (img) => {
+  const photo = (img, inGallery = false) => {
     const css = getComputedStyle(img);
     if (
       css.display === 'none' ||
@@ -263,7 +263,11 @@
     const url = lazy || loaded || '';
     if (!lazy && img.naturalWidth && Math.min(img.naturalWidth, img.naturalHeight) < 16) return '';
     const key = url || img.currentSrc || img.src;
-    if (!key || seen.has(key)) return '';
+    if (!key) return '';
+    const tag = (index) =>
+      '<img src="https://capture.invalid/' + index + '"' + (inGallery ? ' data-gallery' : '') + '>';
+    // Keep repeated illustrations in the text, but ignore carousel clones.
+    if (slots.has(key)) return inGallery ? '' : tag(slots.get(key));
     if (images.length >= 12) {
       extra = true;
       return '';
@@ -300,9 +304,9 @@
       extra = true;
       return '';
     }
-    seen.add(key);
     const index = images.push({ url, fallback: loaded !== url ? loaded : '', data }) - 1;
-    return '<img src="https://capture.invalid/' + index + '">';
+    slots.set(key, index);
+    return tag(index);
   };
   const tags = new Set(
     'p section div h1 h2 h3 h4 h5 h6 ul ol li strong b em i del s u a blockquote pre code table thead tbody tr th td figure figcaption hr br sup sub span'.split(
@@ -352,7 +356,7 @@
     let body = visit(root, 0);
     if (gallery) {
       for (const img of gallery.querySelectorAll('img')) {
-        if (!root.contains(img)) body += photo(img);
+        if (!root.contains(img)) body += photo(img, true);
       }
     }
     const html =

@@ -238,6 +238,19 @@
   max-width: 100%;
   user-select: text;
 }
+.markdown .article-photo {
+  display: block;
+  max-width: 100%;
+  margin: 0.8em auto;
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.markdown .article-photo img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
 .markdown .equation {
   display: inline-block;
   max-width: 100%;

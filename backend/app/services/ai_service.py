@@ -14,6 +14,7 @@ from app.services.graph_service import (
     normalize_tags,
     rank_candidates,
     text_only,
+    without_local_images,
 )
 
 logger = logging.getLogger(__name__)
@@ -183,7 +184,7 @@ def parse_article(device, article, others, model_revision):
     allow checking that every emitted edge is incident on this specific item.
     """
     images = article.get("images", [])[:4] if article.get("vision") else []
-    content = article["clean_content"]
+    content = without_local_images(article["clean_content"]).strip()
     if not content and not images:
         raise ValueError("先补充正文，或选择带图整理")
     options = [
